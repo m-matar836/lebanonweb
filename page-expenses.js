@@ -154,6 +154,44 @@ const prPrintedAt = document.getElementById('prPrintedAt');
         }));
     }
 
+    /** مفتاح ثابت للبند: المادة + البيان */
+    function expenseItemKey(item) {
+        const cat = String(item?.category || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        const st = String(item?.statement || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        return cat + '\t' + st;
+    }
+
+    /**
+     * دمج ذكي: يبقي الصفوف الحالية ومبالغها، ويضيف من الخادم ما ليس موجوداً فقط.
+     */
+    function mergeExpenseItems(existingRows, serverItems) {
+        const map = new Map();
+        (existingRows || []).forEach(r => {
+            const key = expenseItemKey(r);
+            if (!key || key === '\t') return;
+            map.set(key, {
+                category: String(r.category || '').trim(),
+                statement: String(r.statement || '').trim(),
+                quantity: r.quantity === '' || r.quantity == null ? 1 : (Number(r.quantity) || 1),
+                price: r.price === '' || r.price == null ? '' : r.price
+            });
+        });
+        let added = 0;
+        (serverItems || []).forEach(it => {
+            const key = expenseItemKey(it);
+            if (!key || key === '\t') return;
+            if (map.has(key)) return;
+            map.set(key, {
+                category: String(it.category || '').trim(),
+                statement: String(it.statement || '').trim(),
+                quantity: it.quantity === undefined || it.quantity === null || it.quantity === '' ? 1 : (Number(it.quantity) || 1),
+                price: it.price === undefined || it.price === null || it.price === '' ? '' : it.price
+            });
+            added += 1;
+        });
+        return { items: Array.from(map.values()), added };
+    }
+
     function updateTotals() {
         const total = readRows().reduce((sum, r) => sum + (Number(r.total) || 0), 0);
         if (grandTotalCell) grandTotalCell.textContent = money(total);
@@ -319,7 +357,7 @@ const prPrintedAt = document.getElementById('prPrintedAt');
 
     // ---------- تحميل يوم من الخادم ----------
 
-    async function loadDay(silent) {
+    async function loadDay(silent, options = {}) {
         const date = String(dateInput?.value || '').trim();
         syncHeader();
         if (!date) { setDayInfo(''); return; }
@@ -335,14 +373,33 @@ const prPrintedAt = document.getElementById('prPrintedAt');
             if (enteredByInput) enteredByInput.value = result.meta?.lastEditedBy || '';
             if (lastEditedInput) lastEditedInput.value = formatStamp(result.meta?.lastEditedAt);
             if (result.exists) {
-                setRows(result.items);
-                if (govSelect && result.meta?.governorate) govSelect.value = result.meta.governorate;
-                setDayInfo(
-                    `الورقة <code>${esc(result.dateKey)}</code> تحتوي <b>${result.items.length}</b> بند بإجمالي <b>${money(result.total)}</b>` +
-                    (result.meta?.lastEditedBy ? ` — آخر تعديل: ${esc(result.meta.lastEditedBy)}` : '')
-                );
+                // بعد الحفظ (silent) الخادم مصدر الحقيقة → استبدال كامل.
+                // عند «تحميل البنود» يدوياً → دمج ذكي بدون تكرار.
+                const forceReplace = !!(options && options.forceReplace) || !!silent;
+                const current = readRows();
+                const hasLocal = current.some(r => r.category || r.statement || r.price);
+                let finalItems = result.items || [];
+                let added = 0;
+                if (hasLocal && !forceReplace) {
+                    const merged = mergeExpenseItems(current, result.items || []);
+                    finalItems = merged.items;
+                    added = merged.added;
+                }
+                setRows(finalItems);
+                if (govSelect && result.meta?.governorate && !String(govSelect.value || '').trim()) {
+                    govSelect.value = result.meta.governorate;
+                }
+                const total = finalItems.reduce((s, r) => s + (Number(r.price) || 0) * (Number(r.quantity) || 1), 0);
+                let info = `الورقة <code>${esc(result.dateKey)}</code> — عرض <b>${finalItems.length}</b> بند بإجمالي <b>${money(total)}</b>`;
+                if (hasLocal && added > 0) info += ` — أُضيف <b>${added}</b> بند جديد دون تكرار`;
+                else if (hasLocal && added === 0) info += ` — لا بنود جديدة (لا تكرار)`;
+                if (result.meta?.lastEditedBy) info += ` — آخر تعديل: ${esc(result.meta.lastEditedBy)}`;
+                setDayInfo(info);
             } else {
-                setRows([]);
+                // لا ورقة على الخادم: أبقِ ما في الجدول إن وُجد، وإلا صف فارغ
+                const current = readRows();
+                const hasLocal = current.some(r => r.category || r.statement || r.price);
+                if (!hasLocal) setRows([]);
                 setDayInfo(`لا توجد ورقة لتاريخ <b>${esc(dateLabel(date))}</b> — ستُنشأ تلقائياً عند أول حفظ.`);
             }
         } catch (e) {

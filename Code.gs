@@ -3656,7 +3656,12 @@ function submitExpenses(payload) {
     }
   }
 
-  sheet.getRange(sheet.getLastRow() + 1, 1, valid.length, EXPENSES_ROW_HEADERS.length)
+  // استبدال بنود اليوم بالكامل بما في النموذج (يمنع التكرار عند إعادة التحميل ثم الحفظ)
+  const lastDataRow = sheet.getLastRow();
+  if (lastDataRow >= 2) {
+    sheet.getRange(2, 1, lastDataRow, EXPENSES_ROW_HEADERS.length).clearContent();
+  }
+  sheet.getRange(2, 1, valid.length, EXPENSES_ROW_HEADERS.length)
     .setValues(valid.map(it => [it.category, it.statement, it.quantity, it.price]));
 
   const previous = readExpensesIndexRow_(dateKey) || {};
