@@ -318,7 +318,7 @@ function getEmployeeAuthRows_() {
 
   const sheet = aSheet.getSheetByName("Employees");
   if (!sheet || sheet.getLastRow() < 2) return [];
-  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getValues();
+  const rows = sheet.getRange(2, 1, sheet.getLastRow(), 7).getValues();
   try {
     const json = JSON.stringify(rows);
     if (json.length < 90 * 1024) SESSION_STORE_.put(EMPLOYEE_AUTH_CACHE_KEY_, json, EMPLOYEE_AUTH_CACHE_SECONDS_);
@@ -526,8 +526,8 @@ function doGet(e) {
       case "getUsersAdmin": response = getUsersAdmin(emp); break;
       // مصاريف دمشق وريفها (ورقة لكل يوم).
       case "getExpensesOptions": response = getExpensesOptions(); break;
-      case "getExpensesByDate": response = getExpensesByDate(e.parameter.date); break;
-      case "getExpensesList": response = getExpensesList(); break;
+      case "getExpensesByDate": response = getExpensesByDate(e.parameter.date, emp); break;
+      case "getExpensesList": response = getExpensesList(emp); break;
       case "getSalaryAdvances": response = getSalaryAdvances(emp); break;
       default: response = {status:"error", message:"Invalid GET Action"};
     }
@@ -698,20 +698,32 @@ function doPost(e) {
 
         // مصاريف دمشق وريفها (ورقة لكل يوم).
         case "submitExpenses":
-          response = submitExpenses(payload);
+          response = submitExpenses(payload, emp);
           break;
         case "saveExpensesMeta":
-          response = saveExpensesMeta(payload);
+          response = saveExpensesMeta(payload, emp);
           break;
         case "deleteExpensesSheet":
-          response = deleteExpensesSheet(payload);
+          response = deleteExpensesSheet(payload, emp);
           break;
         case "approveExpenses":
-          response = approveExpenses(payload);
+          response = approveExpenses(payload, emp);
+          break;
+        case "rejectExpenses":
+          response = rejectExpenses(payload, emp);
           break;
 
         case "saveSalaryAdvance":
           response = saveSalaryAdvance(payload, emp);
+          break;
+        case "updateSalaryAdvance":
+          response = updateSalaryAdvance(payload, emp);
+          break;
+        case "approveSalaryAdvance":
+          response = approveSalaryAdvance(payload, emp);
+          break;
+        case "rejectSalaryAdvance":
+          response = rejectSalaryAdvance(payload, emp);
           break;
 
         default:
@@ -776,7 +788,7 @@ function getStatusWTSheet_() {
 function getStatusWTOptions_() {
   const sheet = getStatusWTSheet_();
   if (sheet.getLastRow() < 2) return ATTENDANCE_ALLOWED_STATUSES.slice();
-  const values = sheet.getRange(2,1,sheet.getLastRow()-1,1).getValues();
+  const values = sheet.getRange(2, 1, sheet.getLastRow(),1).getValues();
   const options = values.map(row => String(row[0] || '').trim()).filter(v => v);
   return options.length ? options : ATTENDANCE_ALLOWED_STATUSES.slice();
 }
@@ -879,7 +891,7 @@ function getAttendance(userId, userRole, userName, targetUserId) {
   const sheet = getAttendanceSheet_();
   if (sheet.getLastRow() < 2) return [];
   const lastCol = Math.max(sheet.getLastColumn(), ATTENDANCE_HEADERS.length);
-  const values = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+  const values = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
   const headersAll = sheet.getRange(1,1,1,lastCol).getValues()[0].map(h => String(h || '').trim().toLowerCase());
   const colOf = (name) => { const i = headersAll.findIndex(h => normalizeHeaderName(h) === normalizeHeaderName(name)); return i >= 0 ? i : -1; };
   const iApproval = colOf('approvalStatus'), iApprovedBy = colOf('approvedBy'), iApprovedAt = colOf('approvedAt'), iRejReason = colOf('rejectionReason'), iRejBy = colOf('rejectionBy');
@@ -929,7 +941,7 @@ function approveAttendance(payload) {
   const sheet = getAttendanceSheet_();
   const lastCol = Math.max(sheet.getLastColumn(), ATTENDANCE_HEADERS.length);
   const headersAll = sheet.getRange(1,1,1,lastCol).getValues()[0].map(h => String(h || '').trim());
-  const data = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+  const data = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
   const tz = Session.getScriptTimeZone();
   let targetRow = -1;
   for (let i = 0; i < data.length; i++) {
@@ -965,7 +977,7 @@ function approveMovement(payload) {
   const sheet = ensureFestivalMovementSheet();
   const lastCol = Math.max(sheet.getLastColumn(), FESTIVAL_MOVEMENT_HEADERS.length);
   const headersAll = sheet.getRange(1,1,1,lastCol).getValues()[0].map(h => String(h || '').trim());
-  const data = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+  const data = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
   let targetRow = -1;
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][8] || '').trim() === id) { targetRow = i + 2; break; }
@@ -1007,7 +1019,7 @@ function editFestivalMovement(payload, emp) {
   const sheet = ensureFestivalMovementSheet();
   const lastCol = Math.max(sheet.getLastColumn(), FESTIVAL_MOVEMENT_HEADERS.length);
   const headersAll = sheet.getRange(1,1,1,lastCol).getValues()[0].map(h => String(h || '').trim());
-  const data = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+  const data = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
   let targetRow = -1;
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][8] || '').trim() === id) { targetRow = i + 2; break; }
@@ -1057,7 +1069,7 @@ function editAttendance(payload, emp) {
   const sheet = getAttendanceSheet_();
   const lastCol = Math.max(sheet.getLastColumn(), ATTENDANCE_HEADERS.length);
   const headersAll = sheet.getRange(1,1,1,lastCol).getValues()[0].map(h => String(h || '').trim());
-  const data = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+  const data = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
   const tz = Session.getScriptTimeZone();
   let targetRow = -1;
   for (let i = 0; i < data.length; i++) {
@@ -2795,7 +2807,7 @@ function ensureFestivalMovementSheet() {
     const lastCol = Math.max(sheet.getLastColumn(), FESTIVAL_MOVEMENT_HEADERS.length);
     const allHeaders = sheet.getRange(1,1,1,lastCol).getValues()[0];
     const idIdx = allHeaders.findIndex(h => normalizeHeaderName(String(h || '')) === normalizeHeaderName('id'));
-    const data = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+    const data = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
     for (let i = 0; i < data.length; i++) {
       if (idIdx >= 0 && !String(data[i][idIdx] || '').trim()) {
         sheet.getRange(i + 2, idIdx + 1).setValue('mv-' + (i + 2));
@@ -2818,7 +2830,7 @@ function getAllFestivalMovementsCached() {
   if (sheet.getLastRow() >= 2) {
     const timezone = aSheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'GMT';
     const lastCol = Math.max(sheet.getLastColumn(), FESTIVAL_MOVEMENT_HEADERS.length);
-    const data = sheet.getRange(2,1,sheet.getLastRow()-1,lastCol).getValues();
+    const data = sheet.getRange(2, 1, sheet.getLastRow(),lastCol).getValues();
     movements = data.map(row => {
       const dateValue = row[4];
       const dateText = (dateValue instanceof Date && !isNaN(dateValue.getTime()))
@@ -2881,7 +2893,7 @@ function computeUserFestivalSummary(userId) {
   const sheet = ensureFestivalMovementSheet();
   if (sheet.getLastRow() < 2) return [];
 
-  const data = sheet.getRange(2,1,sheet.getLastRow()-1,FESTIVAL_MOVEMENT_HEADERS.length).getValues();
+  const data = sheet.getRange(2, 1, sheet.getLastRow(),FESTIVAL_MOVEMENT_HEADERS.length).getValues();
   const map = new Map();
   data.filter(row => String(row[5]).trim() === id).forEach(row => {
     const item = String(row[1] || '').trim();
@@ -3268,7 +3280,7 @@ function backupNow(payload) {
 function employeesRows_() {
   const sheet = aSheet.getSheetByName('Employees');
   if (!sheet || sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getValues();
+  return sheet.getRange(2, 1, sheet.getLastRow(), 7).getValues();
 }
 
 function invalidateInitialDataCache_() {
@@ -3282,7 +3294,7 @@ function getUsersAdmin(requester) {
   }
   const sheet = aSheet.getSheetByName('Employees');
   if (!sheet || sheet.getLastRow() < 2) return { status: 'success', users: [] };
-  const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getValues();
+  const data = sheet.getRange(2, 1, sheet.getLastRow(), 7).getValues();
   return {
     status: 'success',
     users: data.map(row => ({
@@ -3408,10 +3420,11 @@ const EXPENSES_CATEGORIES_SHEET_NAME = 'مصاريف_فئات';
 const EXPENSES_FORM_CODE = 'TM-PT-OL.00';
 const EXPENSES_STATUS_DRAFT = 'مسودة';
 const EXPENSES_STATUS_APPROVED = 'معتمدة';
+const EXPENSES_STATUS_REJECTED = 'مرفوضة';
 const EXPENSES_ROW_HEADERS = ['المادة', 'البيان', 'الكمية', 'السعر'];
 const EXPENSES_INDEX_HEADERS = [
   'التاريخ', 'المحافظة', 'رقم النموذج', 'كود النموذج', 'عدد البنود', 'الإجمالي',
-  'الحالة', 'أدخلها', 'آخر تعديل', 'آخر معدِّل'
+  'الحالة', 'أدخلها', 'آخر تعديل', 'آخر معدِّل', 'سبب الرفض', 'معتمد/رافض'
 ];
 const EXPENSES_DEFAULT_CATEGORIES = [
   'مستلزمات', 'غسيل سيارة', 'مصفاة', 'طعام', 'مواصلات', 'نقل', 'أخرى'
@@ -3495,7 +3508,7 @@ function ensureExpensesCategoriesSheet_() {
 
 function getExpensesCategories_() {
   const sheet = ensureExpensesCategoriesSheet_();
-  const values = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+  const values = sheet.getRange(2, 1, Math.max(sheet.getLastRow(), 1), 1).getValues();
   const seen = new Set();
   const out = [];
   values.forEach(row => {
@@ -3564,7 +3577,7 @@ function readExpensesIndexRow_(dateKey) {
   const index = aSheet.getSheetByName(EXPENSES_INDEX_SHEET_NAME);
   if (!index || index.getLastRow() < 2) return null;
   const headers = index.getRange(1, 1, 1, index.getLastColumn()).getValues()[0];
-  const rows = index.getRange(2, 1, index.getLastRow() - 1, headers.length).getValues();
+  const rows = index.getRange(2, 1, index.getLastRow(), headers.length).getValues();
   const found = rows.find(r => expensesDateKey_(r[0]) === dateKey);
   if (!found) return null;
   const meta = {};
@@ -3626,7 +3639,7 @@ function clearExpensesIndexRow_(dateKey) {
 
 // ---------- إضافة بنود إلى ورقة اليوم ----------
 
-function submitExpenses(payload) {
+function submitExpenses(payload, emp) {
   payload = payload || {};
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
@@ -3643,6 +3656,21 @@ function submitExpenses(payload) {
     }))
     .filter(it => it.category && it.statement && isFinite(it.price) && it.price >= 0);
   if (!valid.length) throw new Error('أضف بنداً واحداً على الأقل (المادة + البيان + السعر).');
+
+  const previousMeta = readExpensesIndexRow_(dateKey) || {};
+  const prevStatus = String(previousMeta['الحالة'] || EXPENSES_STATUS_DRAFT);
+  const prevEntered = String(previousMeta['أدخلها'] || '').trim();
+  const actorName = String((emp && emp.name) || payload.userName || '').trim();
+  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
+  if (prevEntered && emp && !canManageExpensesEntry_(emp, prevEntered)) {
+    throw new Error('ليست لديك صلاحية تعديل مصاريف هذا الموظف.');
+  }
+  if (prevStatus === EXPENSES_STATUS_APPROVED && role !== 'admin' && role !== 'manager') {
+    throw new Error('لا يمكن تعديل ورقة معتمدة. اطلب من المدير إعادة فتحها.');
+  }
+  if (prevStatus === EXPENSES_STATUS_APPROVED && role === 'manager' && prevEntered && !canManageExpensesEntry_(emp, prevEntered)) {
+    throw new Error('لا يمكن تعديل ورقة معتمدة خارج فريقك.');
+  }
 
   const sheet = getExpensesSheet_(dateKey, true);
   // ترقية أي ورقة يومية سابقة كانت بـ 3 أعمدة لتشمل عمود الكمية
@@ -3665,12 +3693,20 @@ function submitExpenses(payload) {
     .setValues(valid.map(it => [it.category, it.statement, it.quantity, it.price]));
 
   const previous = readExpensesIndexRow_(dateKey) || {};
+  const keepEntered = String(previous['أدخلها'] || '').trim() || actorName;
+  // عند تعديل المدير لورقة موظفه: تبقى «أدخلها» للموظف الأصلي
+  let nextStatus = normalizeExpensesStatus_(payload.status, previous['الحالة'], role || payload.role);
+  // إذا كانت مرفوضة وأُعيد حفظها من صاحبها/مديره → ترجع مسودة للمراجعة
+  if (String(previous['الحالة'] || '') === EXPENSES_STATUS_REJECTED && role !== 'admin') {
+    nextStatus = EXPENSES_STATUS_DRAFT;
+  }
   writeExpensesIndex_(dateKey, {
     'المحافظة': governorate,
-    'الحالة': normalizeExpensesStatus_(payload.status, previous['الحالة'], payload.role),
-    'أدخلها': String(payload.userName || '').trim(),
+    'الحالة': nextStatus,
+    'أدخلها': keepEntered,
+    'سبب الرفض': nextStatus === EXPENSES_STATUS_REJECTED ? String(previous['سبب الرفض'] || '') : '',
     'آخر تعديل': new Date().toISOString(),
-    'آخر معدِّل': String(payload.userName || '').trim()
+    'آخر معدِّل': actorName
   });
   SpreadsheetApp.flush();
 
@@ -3698,7 +3734,7 @@ function normalizeExpensesStatus_(value, fallback, role) {
 }
 
 // حفظ بيانات اليوم فقط (المحافظة والحالة) دون إضافة بنود.
-function saveExpensesMeta(payload) {
+function saveExpensesMeta(payload, emp) {
   payload = payload || {};
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
@@ -3718,27 +3754,113 @@ function saveExpensesMeta(payload) {
 
 // ---------- القراءة ----------
 
+
+// ---------- صلاحيات المصاريف (مدير/موظفيه) ----------
+function normalizeExpensesPersonName_(name) {
+  return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function expensesTeamNameSet_(emp) {
+  const names = new Set();
+  if (!emp) return names;
+  const myName = String(emp.name || '').trim();
+  if (myName) names.add(normalizeExpensesPersonName_(myName));
+  const role = String(emp.systemRole || '').trim().toLowerCase();
+  if (role !== 'manager' && role !== 'admin') return names;
+  try {
+    const teamIds = getManagerTeamIds(String(emp.id || '').trim());
+    const users = (typeof getUsersLite === 'function') ? getUsersLite() : [];
+    users.forEach(function (u) {
+      if (teamIds.indexOf(u.id) === -1) return;
+      if (u.name) names.add(normalizeExpensesPersonName_(u.name));
+      if (u.username) names.add(normalizeExpensesPersonName_(u.username));
+    });
+  } catch (e) {}
+  // أيضاً عبر شجرة mgr بالاسم إن وُجدت
+  try {
+    if (typeof getEmployeeMgrMap === 'function' && typeof collectSubordinateNames === 'function' && myName) {
+      collectSubordinateNames(myName, getEmployeeMgrMap()).forEach(function (n) {
+        names.add(normalizeExpensesPersonName_(n));
+      });
+    }
+  } catch (e2) {}
+  return names;
+}
+
+/** هل يحق لـ emp إدارة/عرض ورقة هذا المدخِل؟ */
+function canManageExpensesEntry_(emp, enteredBy) {
+  if (!emp) return false;
+  const role = String(emp.systemRole || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'auditor') return true;
+  const entered = normalizeExpensesPersonName_(enteredBy);
+  const myName = normalizeExpensesPersonName_(emp.name);
+  if (entered && entered === myName) return true;
+  if (role === 'manager') {
+    const team = expensesTeamNameSet_(emp);
+    if (!entered) return true; // ورقة بلا مدخِل — يظهر للمدير بحذر
+    return team.has(entered);
+  }
+  return false;
+}
+
+function assertCanAccessExpensesDay_(emp, dateKey) {
+  if (!emp) return;
+  const role = String(emp.systemRole || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'auditor') return;
+  const meta = readExpensesIndexRow_(dateKey) || {};
+  const enteredBy = String(meta['أدخلها'] || '').trim();
+  // ورقة غير موجودة بعد: يسمح للموظف بإنشائها لنفسه
+  if (!enteredBy && !getExpensesSheet_(dateKey, false)) return;
+  if (!canManageExpensesEntry_(emp, enteredBy || emp.name)) {
+    throw new Error('ليست لديك صلاحية على ورقة مصاريف هذا الموظف.');
+  }
+}
+
 function getExpensesOptions() {
   return { status: 'success', categories: getExpensesCategories_(), formCode: EXPENSES_FORM_CODE };
 }
 
 // بنود يوم واحد (الفورم يملأ منها عند اختيار تاريخ ماضٍ).
-function getExpensesByDate(date) {
+function getExpensesByDate(date, emp) {
   const dateKey = expensesDateKey_(date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
+  if (emp) assertCanAccessExpensesDay_(emp, dateKey);
   const day = readExpensesDay_(dateKey);
   const meta = readExpensesIndexRow_(dateKey) || {};
+  const status = String(meta['الحالة'] || EXPENSES_STATUS_DRAFT);
+  const enteredBy = String(meta['أدخلها'] || '');
+  const canEdit = !emp ? true : (
+    String(emp.systemRole || '').toLowerCase() === 'admin' ||
+    status === EXPENSES_STATUS_DRAFT ||
+    status === EXPENSES_STATUS_REJECTED ||
+    (String(emp.systemRole || '').toLowerCase() === 'manager' && canManageExpensesEntry_(emp, enteredBy))
+  );
+  // الموظف العادي لا يعدّل ورقة معتمدة
+  if (emp && String(emp.systemRole || '').toLowerCase() === 'user' && status === EXPENSES_STATUS_APPROVED) {
+    // canEdit stays false unless above set true — force false
+  }
+  let editable = true;
+  if (emp) {
+    const role = String(emp.systemRole || '').toLowerCase();
+    if (status === EXPENSES_STATUS_APPROVED && role !== 'admin' && role !== 'manager') editable = false;
+    else if (status === EXPENSES_STATUS_APPROVED && role === 'manager' && !canManageExpensesEntry_(emp, enteredBy)) editable = false;
+    else if (!canManageExpensesEntry_(emp, enteredBy || emp.name) && day) editable = false;
+  }
   return {
     status: 'success',
     dateKey,
     exists: !!day,
     items: day ? day.items : [],
     total: day ? day.total : 0,
+    canEdit: editable,
     meta: {
       governorate: String(meta['المحافظة'] || ''),
       formNumber: expensesFormNumber_(dateKey),
       formCode: EXPENSES_FORM_CODE,
-      status: String(meta['الحالة'] || EXPENSES_STATUS_DRAFT),
+      status: status,
+      enteredBy: enteredBy,
+      rejectionReason: String(meta['سبب الرفض'] || ''),
+      decidedBy: String(meta['معتمد/رافض'] || ''),
       lastEditedBy: String(meta['آخر معدِّل'] || ''),
       lastEditedAt: meta['آخر تعديل'] instanceof Date ? meta['آخر تعديل'].toISOString() : String(meta['آخر تعديل'] || '')
     }
@@ -3746,10 +3868,12 @@ function getExpensesByDate(date) {
 }
 
 // كل الأوراق اليومية — للإدارة، الأحدث أولاً.
-function getExpensesList() {
+function getExpensesList(emp) {
+  const role = emp ? String(emp.systemRole || '').trim().toLowerCase() : '';
   const days = listExpensesDateKeys_().map(dateKey => {
     const day = readExpensesDay_(dateKey) || { items: [], total: 0 };
     const meta = readExpensesIndexRow_(dateKey) || {};
+    const enteredBy = String(meta['أدخلها'] || '');
     return {
       dateKey,
       tabName: expensesTabName_(dateKey),
@@ -3758,17 +3882,23 @@ function getExpensesList() {
       count: day.items.length,
       total: day.total,
       status: String(meta['الحالة'] || EXPENSES_STATUS_DRAFT),
-      enteredBy: String(meta['أدخلها'] || '')
+      enteredBy: enteredBy,
+      rejectionReason: String(meta['سبب الرفض'] || ''),
+      decidedBy: String(meta['معتمد/رافض'] || '')
     };
+  }).filter(function (d) {
+    if (!emp) return true;
+    if (role === 'admin' || role === 'auditor') return true;
+    return canManageExpensesEntry_(emp, d.enteredBy || '');
   });
   return { status: 'success', days, formCode: EXPENSES_FORM_CODE, categories: getExpensesCategories_() };
 }
 
 // ---------- الحذف والاعتماد (الأدمن) ----------
 
-function deleteExpensesSheet(payload) {
+function deleteExpensesSheet(payload, emp) {
   payload = payload || {};
-  const role = String(payload.role || '').trim().toLowerCase();
+  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
   if (role !== 'admin') throw new Error('حذف ورقة المصاريف متاح للإداري (admin) فقط.');
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
@@ -3780,22 +3910,58 @@ function deleteExpensesSheet(payload) {
   return { status: 'success', dateKey, message: 'تم حذف ورقة المصاريف.' };
 }
 
-function approveExpenses(payload) {
+function approveExpenses(payload, emp) {
   payload = payload || {};
-  const role = String(payload.role || '').trim().toLowerCase();
+  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
   if (role !== 'admin' && role !== 'manager' && role !== 'auditor') {
-    throw new Error('اعتماد ورقة المصاريف متاح للإداري (admin) والمدير (manager) والمدقق (auditor) فقط.');
+    throw new Error('اعتماد ورقة المصاريف متاح للإداري والمدير والمدقق فقط.');
   }
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
   if (!getExpensesSheet_(dateKey, false)) throw new Error('لا توجد ورقة مصاريف لهذا التاريخ.');
+  const meta = readExpensesIndexRow_(dateKey) || {};
+  const enteredBy = String(meta['أدخلها'] || '').trim();
+  if (emp && !canManageExpensesEntry_(emp, enteredBy)) {
+    throw new Error('لا يمكنك اعتماد مصاريف خارج نطاق فريقك.');
+  }
+  const actor = String((emp && emp.name) || payload.userName || '').trim();
   writeExpensesIndex_(dateKey, {
     'الحالة': EXPENSES_STATUS_APPROVED,
+    'سبب الرفض': '',
+    'معتمد/رافض': actor,
     'آخر تعديل': new Date().toISOString(),
-    'آخر معدِّل': String(payload.userName || '').trim()
+    'آخر معدِّل': actor
   });
   SpreadsheetApp.flush();
   return { status: 'success', dateKey, message: 'تم اعتماد ورقة المصاريف.' };
+}
+
+function rejectExpenses(payload, emp) {
+  payload = payload || {};
+  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'manager' && role !== 'auditor') {
+    throw new Error('رفض ورقة المصاريف متاح للإداري والمدير والمدقق فقط.');
+  }
+  const dateKey = expensesDateKey_(payload.date);
+  if (!dateKey) throw new Error('التاريخ غير صالح.');
+  if (!getExpensesSheet_(dateKey, false)) throw new Error('لا توجد ورقة مصاريف لهذا التاريخ.');
+  const reason = String(payload.reason || '').trim();
+  if (!reason) throw new Error('يرجى كتابة سبب الرفض.');
+  const meta = readExpensesIndexRow_(dateKey) || {};
+  const enteredBy = String(meta['أدخلها'] || '').trim();
+  if (emp && !canManageExpensesEntry_(emp, enteredBy)) {
+    throw new Error('لا يمكنك رفض مصاريف خارج نطاق فريقك.');
+  }
+  const actor = String((emp && emp.name) || payload.userName || '').trim();
+  writeExpensesIndex_(dateKey, {
+    'الحالة': EXPENSES_STATUS_REJECTED,
+    'سبب الرفض': reason,
+    'معتمد/رافض': actor,
+    'آخر تعديل': new Date().toISOString(),
+    'آخر معدِّل': actor
+  });
+  SpreadsheetApp.flush();
+  return { status: 'success', dateKey, message: 'تم رفض ورقة المصاريف.' };
 }
 
 // ===============================================================
@@ -3803,7 +3969,7 @@ function approveExpenses(payload) {
 // ===============================================================
 
 const SALARY_ADVANCES_SHEET_NAME = 'SalaryAdvances';
-const SALARY_ADVANCES_HEADERS = ['date', 'employeeId', 'employeeName', 'type', 'amount', 'notes', 'createdById', 'createdByName', 'createdAt', 'installments'];
+const SALARY_ADVANCES_HEADERS = ['date', 'employeeId', 'employeeName', 'type', 'amount', 'notes', 'createdById', 'createdByName', 'createdAt', 'installments', 'id', 'approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason', 'rejectionBy', 'lastEditedBy', 'lastEditedAt'];
 
 // أنواع السجل المسموح بها. 'loan' = قرض، وهو الوحيد الذي يحمل عدد دفعات.
 const SALARY_ADVANCE_TYPES = ['advance', 'deduction', 'loan'];
@@ -3825,6 +3991,13 @@ function salaryAdvancesHeaderIndex_(sheet) {
     const i = headers.indexOf(name);
     return i === -1 ? fallback : i;
   };
+}
+
+function salaryAdvanceDateKey_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return String(value == null ? '' : value).trim().slice(0, 10);
 }
 
 function ensureSalaryAdvancesSheet_() {
@@ -3860,20 +4033,20 @@ function getEmployeeNameById_(employeeId) {
 }
 
 function saveSalaryAdvance(payload, requester) {
+  payload = payload || {};
   const req = requester || {};
   const requesterId = String(req.id || '').trim();
   const requesterRole = String(req.systemRole || '').trim().toLowerCase();
   if (!requesterId) throw new Error('تعذر التحقق من هوية المستخدم');
 
   const requestedId = String(payload.employeeId || '').trim();
-  // الموظف العادي مسموح له فقط بتسجيل سلفة باسم نفسه؛ المدير والمشرف يحفظان باسم عضو الفريق.
   const employeeId = (requesterRole === 'admin' || requesterRole === 'manager') ? requestedId : requesterId;
   if (!employeeId) throw new Error('معرّف الموظف مطلوب');
   if (requesterRole !== 'admin' && requesterRole !== 'manager' && requestedId && requestedId !== requesterId) {
     throw new Error('لا يمكنك تسجيل سلفة باسم موظف آخر');
   }
   if (requesterRole === 'manager' && employeeId !== requesterId) {
-    const teamIds = getManagerTeamIds(requesterId) || [];
+    const teamIds = (getManagerTeamIds(requesterId) || []).map(String);
     if (!teamIds.includes(employeeId)) throw new Error('هذا الموظف لا يتبعك');
   }
 
@@ -3882,18 +4055,12 @@ function saveSalaryAdvance(payload, requester) {
   const notes = String(payload.notes || '').trim();
   const date = String(payload.date || '').trim();
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('المبلغ يجب أن يكون رقماً أكبر من صفر');
-  if (SALARY_ADVANCE_TYPES.indexOf(type) === -1) {
-    throw new Error('النوع يجب أن يكون advance أو deduction أو loan');
-  }
-  // القرض والخصم صلاحية إدارية. إخفاء الخيارات في الواجهة ليس كافياً لأن الطلب
-  // يمكن استدعاؤه مباشرة، فيُفرض القيد هنا أيضاً.
+  if (SALARY_ADVANCE_TYPES.indexOf(type) === -1) throw new Error('النوع يجب أن يكون advance أو deduction أو loan');
   if (type !== 'advance' && requesterRole !== 'admin' && requesterRole !== 'manager') {
     throw new Error('القرض والخصم متاحان للمدير أو الإداري فقط');
   }
   if (!date) throw new Error('التاريخ مطلوب');
 
-  // عدد الدفعات يخصّ القرض فقط. يُتحقق منه كعدد صحيح ضمن حدّ معقول حتى لا
-  // تُحفظ قيمة مثل 2.5 أو رقم سالب أو 1e9 تفسد التقارير المالية لاحقاً.
   let installments = 0;
   const rawInstallments = payload.installments;
   if (type === 'loan' && rawInstallments !== undefined && rawInstallments !== null && String(rawInstallments).trim() !== '') {
@@ -3903,39 +4070,160 @@ function saveSalaryAdvance(payload, requester) {
     }
   }
 
-  const employeeName = getEmployeeNameById_(employeeId);
-  const sheet = ensureSalaryAdvancesSheet_();
-  const col = salaryAdvancesHeaderIndex_(sheet);
-  // نبني الصف كمصفوفة بنفس ترتيب العناوين. col() يرجع رقم العمود،
-  // فلا يصلح مفتاحاً لكائن — كان يكتب row[0] بدل row['date'] فتضيع كل القيم.
-  const row = new Array(SALARY_ADVANCES_HEADERS.length).fill('');
-  row[col('date', 0)] = date;
-  row[col('employeeId', 1)] = employeeId;
-  row[col('employeeName', 2)] = employeeName;
-  row[col('type', 3)] = type;
-  row[col('amount', 4)] = amount;
-  row[col('notes', 5)] = notes;
-  row[col('createdById', 6)] = requesterId;
-  row[col('createdByName', 7)] = String(req.name || '');
-  row[col('createdAt', 8)] = new Date().toISOString();
-  row[col('installments', 9)] = installments;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = ensureSalaryAdvancesSheet_();
+    const col = salaryAdvancesHeaderIndex_(sheet);
+    const requestId = String(payload.requestId || '').trim();
+    const idemKey = requestId ? ('salAdv:' + requesterId + ':' + requestId) : '';
+    const scriptCache = CacheService.getScriptCache();
+    if (idemKey) {
+      try {
+        if (scriptCache.get(idemKey)) {
+          return { status: 'success', message: 'تم حفظ السلفة بنجاح.', duplicate: true };
+        }
+      } catch (e) { /* إذا تعذر الكاش نكمل مع حماية القفل */ }
+    }
 
-  // منع الحفظ المزدوج: لو وصل نفس الطلب مرتين (نقرة مزدوجة أو إعادة إرسال) يُهمل
-  // الثاني. المفتاح يُكتب بعد نجاح كل التحقق حتى لا يستهلكه طلب مرفوض فيمنع المحاولة الصحيحة.
-  const requestId = String(payload.requestId || '').trim();
-  if (requestId) {
-    const idemKey = 'salAdv:' + requesterId + ':' + requestId;
-    try {
-      const cache = CacheService.getScriptCache();
-      if (cache.get(idemKey)) {
-        return { status: 'success', message: 'تم حفظ السلفة بنجاح.', duplicate: true };
-      }
-      cache.put(idemKey, '1', 21600);
-    } catch (e) { /* الكاش غير متاح: نكمل الحفظ العادي */ }
+    const width = Math.max(sheet.getLastColumn(), SALARY_ADVANCES_HEADERS.length);
+    const row = new Array(width).fill('');
+    const now = new Date().toISOString();
+    row[col('date', 0)] = date;
+    row[col('employeeId', 1)] = employeeId;
+    row[col('employeeName', 2)] = getEmployeeNameById_(employeeId);
+    row[col('type', 3)] = type;
+    row[col('amount', 4)] = amount;
+    row[col('notes', 5)] = notes;
+    row[col('createdById', 6)] = requesterId;
+    row[col('createdByName', 7)] = String(req.name || '');
+    row[col('createdAt', 8)] = now;
+    row[col('installments', 9)] = installments;
+    const advanceId = 'SA-' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+    row[col('id', 10)] = advanceId;
+    const initialApproval = (requesterRole === 'admin' || requesterRole === 'manager') ? 'approved' : 'pending';
+    row[col('approvalStatus', 11)] = initialApproval;
+    if (initialApproval === 'approved') {
+      row[col('approvedBy', 12)] = String(req.name || '');
+      row[col('approvedAt', 13)] = now;
+    }
+    row[col('lastEditedBy', 16)] = String(req.name || '');
+    row[col('lastEditedAt', 17)] = now;
+
+    sheet.appendRow(row);
+    // يُكتب مفتاح منع التكرار بعد نجاح appendRow، حتى لا يُمنع المستخدم من
+    // إعادة المحاولة إذا فشلت الكتابة الفعلية إلى الشيت.
+    if (idemKey) {
+      try { scriptCache.put(idemKey, advanceId, 21600); } catch (e) {}
+    }
+    SpreadsheetApp.flush();
+    return { status: 'success', message: 'تم حفظ السلفة بنجاح.', id: advanceId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** تعديل سجل السلفة: قفل متزامن + إعادة قراءة السجل + كتابة الصف دفعة واحدة. */
+function updateSalaryAdvance(payload, requester) {
+  payload = payload || {};
+  const req = requester || {};
+  const requesterId = String(req.id || '').trim();
+  const requesterRole = String(req.systemRole || '').trim().toLowerCase();
+  if (!requesterId) throw new Error('تعذر التحقق من هوية المستخدم');
+
+  const advanceId = String(payload.id || '').trim();
+  if (!advanceId) throw new Error('معرّف السلفة مطلوب للتعديل.');
+
+  const amount = Number(payload.amount);
+  const type = String(payload.type || 'advance').trim();
+  const notes = String(payload.notes || '').trim();
+  const date = String(payload.date || '').trim();
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('المبلغ يجب أن يكون رقماً أكبر من صفر');
+  if (SALARY_ADVANCE_TYPES.indexOf(type) === -1) throw new Error('النوع يجب أن يكون advance أو deduction أو loan');
+  if (type !== 'advance' && requesterRole !== 'admin' && requesterRole !== 'manager') {
+    throw new Error('القرض والخصم متاحان للمدير أو الإداري فقط');
+  }
+  if (!date) throw new Error('التاريخ مطلوب');
+
+  let installments = 0;
+  const rawInstallments = payload.installments;
+  if (type === 'loan' && rawInstallments !== undefined && rawInstallments !== null && String(rawInstallments).trim() !== '') {
+    installments = Number(rawInstallments);
+    if (!Number.isInteger(installments) || installments < 1 || installments > SALARY_ADVANCE_MAX_INSTALLMENTS) {
+      throw new Error('عدد الدفعات يجب أن يكون عدداً صحيحاً بين 1 و ' + SALARY_ADVANCE_MAX_INSTALLMENTS);
+    }
   }
 
-  sheet.appendRow(row);
-  return { status: 'success', message: 'تم حفظ السلفة بنجاح.' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = ensureSalaryAdvancesSheet_();
+    const col = salaryAdvancesHeaderIndex_(sheet);
+    // لا نعتمد على رقم الصف القادم من المتصفح وحده؛ قد يتغير بعد إضافة/فرز صفوف.
+    const rowIndex = findSalaryAdvanceRow_(sheet, advanceId, Number(payload.rowIndex) || 0);
+    if (rowIndex < 2) throw new Error('لم يتم العثور على سجل السلفة. حدّث الصفحة وحاول مجدداً.');
+
+    const width = Math.max(sheet.getLastColumn(), SALARY_ADVANCES_HEADERS.length);
+    const currentRow = sheet.getRange(rowIndex, 1, 1, width).getValues()[0];
+    const valueAt = (name, fallback) => currentRow[col(name, fallback)];
+    const employeeIdExisting = String(valueAt('employeeId', 1) || '').trim();
+    // السجلات القديمة التي لا تحتوي حالة تُعامل كمعتمدة، مثل getSalaryAdvances.
+    const statusExisting = String(valueAt('approvalStatus', 11) || 'approved').trim().toLowerCase();
+
+    if (requesterRole === 'admin') {
+      // الإداري يستطيع تعديل جميع السجلات.
+    } else if (requesterRole === 'manager') {
+      const teamSet = new Set((getManagerTeamIds(requesterId) || []).map(id => String(id).trim()).filter(Boolean));
+      teamSet.add(requesterId);
+      if (!teamSet.has(employeeIdExisting)) throw new Error('لا يمكنك تعديل سلفة خارج فريقك.');
+    } else {
+      if (employeeIdExisting !== requesterId) throw new Error('لا يمكنك تعديل سلفة موظف آخر.');
+      if (statusExisting === 'approved') throw new Error('لا يمكن تعديل سلفة معتمدة. اطلب من المدير.');
+    }
+
+    let employeeId = employeeIdExisting;
+    const requestedId = String(payload.employeeId || '').trim();
+    if (requestedId && (requesterRole === 'admin' || requesterRole === 'manager')) {
+      if (requesterRole === 'manager' && requestedId !== requesterId) {
+        const teamIds = (getManagerTeamIds(requesterId) || []).map(String);
+        if (!teamIds.includes(requestedId)) throw new Error('هذا الموظف لا يتبعك');
+      }
+      employeeId = requestedId;
+    }
+
+    currentRow[col('date', 0)] = date;
+    currentRow[col('employeeId', 1)] = employeeId;
+    currentRow[col('employeeName', 2)] = getEmployeeNameById_(employeeId) || String(valueAt('employeeName', 2) || '');
+    currentRow[col('type', 3)] = type;
+    currentRow[col('amount', 4)] = amount;
+    currentRow[col('notes', 5)] = notes;
+    currentRow[col('installments', 9)] = type === 'loan' ? installments : 0;
+
+    if (requesterRole === 'user' && statusExisting === 'rejected') {
+      currentRow[col('approvalStatus', 11)] = 'pending';
+      currentRow[col('rejectionReason', 14)] = '';
+      currentRow[col('rejectionBy', 15)] = '';
+    }
+    const now = new Date().toISOString();
+    currentRow[col('lastEditedBy', 16)] = String(req.name || '');
+    currentRow[col('lastEditedAt', 17)] = now;
+
+    // كتابة واحدة للصف كله تمنع بقاء بعض الحقول قديمة إذا تعثرت عدة setValue متتالية.
+    sheet.getRange(rowIndex, 1, 1, width).setValues([currentRow]);
+    SpreadsheetApp.flush();
+
+    // قراءة تحقق بعد الكتابة قبل إرجاع نجاح للواجهة.
+    const saved = sheet.getRange(rowIndex, 1, 1, width).getValues()[0];
+    if (String(saved[col('id', 10)] || '').trim() !== advanceId ||
+        Number(saved[col('amount', 4)]) !== amount ||
+        salaryAdvanceDateKey_(saved[col('date', 0)]) !== date) {
+      throw new Error('لم يتم تأكيد حفظ التعديل في Google Sheets. أعد المحاولة بعد تحديث الصفحة.');
+    }
+
+    return { status: 'success', message: 'تم تعديل السلفة بنجاح.', id: advanceId, lastEditedBy: String(req.name || '') };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function getSalaryAdvances(requester) {
@@ -3943,22 +4231,39 @@ function getSalaryAdvances(requester) {
   if (sheet.getLastRow() < 2) return { status: 'success', advances: [] };
   const col = salaryAdvancesHeaderIndex_(sheet);
   const width = Math.max(1, sheet.getLastColumn());
-  const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
+  const dataRowCount = Math.max(0, sheet.getLastRow() - 1);
+  if (!dataRowCount) return { status: 'success', advances: [] };
+  const data = sheet.getRange(2, 1, dataRowCount, width).getValues();
   const at = (row, name, fallback) => {
     const v = row[col(name, fallback)];
     return v === undefined ? '' : v;
   };
-  let advances = data.map(row => ({
-    date: String(at(row, 'date', 0) || ''),
-    employeeId: String(at(row, 'employeeId', 1) || ''),
-    employeeName: String(at(row, 'employeeName', 2) || ''),
-    type: String(at(row, 'type', 3) || ''),
-    amount: Number(at(row, 'amount', 4)) || 0,
-    notes: String(at(row, 'notes', 5) || ''),
-    createdByName: String(at(row, 'createdByName', 7) || ''),
-    createdAt: String(at(row, 'createdAt', 8) || ''),
-    installments: Number(at(row, 'installments', 9)) || 0
-  }));
+  let advances = data.map(function (row, idx) {
+    var status = String(at(row, 'approvalStatus', 11) || '').trim().toLowerCase();
+    if (!status) status = 'approved'; // سجلات قديمة بلا حالة تُعتبر معتمدة
+    return {
+      rowIndex: idx + 2,
+      id: String(at(row, 'id', 10) || ''),
+      date: salaryAdvanceDateKey_(at(row, 'date', 0)),
+      employeeId: String(at(row, 'employeeId', 1) || ''),
+      employeeName: String(at(row, 'employeeName', 2) || ''),
+      type: String(at(row, 'type', 3) || ''),
+      amount: Number(at(row, 'amount', 4)) || 0,
+      notes: String(at(row, 'notes', 5) || ''),
+      createdByName: String(at(row, 'createdByName', 7) || ''),
+      createdAt: String(at(row, 'createdAt', 8) || ''),
+      installments: Number(at(row, 'installments', 9)) || 0,
+      approvalStatus: status,
+      approvedBy: String(at(row, 'approvedBy', 12) || ''),
+      approvedAt: String(at(row, 'approvedAt', 13) || ''),
+      rejectionReason: String(at(row, 'rejectionReason', 14) || ''),
+      rejectionBy: String(at(row, 'rejectionBy', 15) || ''),
+      lastEditedBy: String(at(row, 'lastEditedBy', 16) || ''),
+      lastEditedAt: String(at(row, 'lastEditedAt', 17) || '')
+    };
+  }).filter(function (a) {
+    return a.employeeId || a.amount || a.date;
+  });
   advances = advances.reverse();
   const req = requester || {};
   const role = String(req.systemRole || '').trim().toLowerCase();
@@ -3975,6 +4280,103 @@ function getSalaryAdvances(requester) {
     advances = advances.filter(a => String(a.employeeId).trim() === requesterId);
   }
   return { status: 'success', advances };
+}
+
+function findSalaryAdvanceRow_(sheet, advanceId, rowIndexHint) {
+  const col = salaryAdvancesHeaderIndex_(sheet);
+  const idCol = col('id', 10);
+  const last = sheet.getLastRow();
+  if (last < 2) return -1;
+  if (rowIndexHint && rowIndexHint >= 2 && rowIndexHint <= last) {
+    const idAtHint = String(sheet.getRange(rowIndexHint, idCol + 1).getValue() || '').trim();
+    if (idAtHint && idAtHint === String(advanceId || '').trim()) return rowIndexHint;
+  }
+  if (!advanceId) return -1;
+  const ids = sheet.getRange(2, idCol + 1, last, 1).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0] || '').trim() === String(advanceId).trim()) return i + 2;
+  }
+  return -1;
+}
+
+function assertCanDecideSalaryAdvance_(requester, employeeId) {
+  const req = requester || {};
+  const role = String(req.systemRole || '').trim().toLowerCase();
+  const requesterId = String(req.id || '').trim();
+  if (role === 'admin' || role === 'auditor') return;
+  if (role !== 'manager') throw new Error('الاعتماد والرفض متاحان للمدير أو الإداري فقط.');
+  const teamIds = getManagerTeamIds(requesterId) || [];
+  const teamSet = new Set(teamIds.map(id => String(id).trim()).filter(Boolean));
+  teamSet.add(requesterId);
+  if (!teamSet.has(String(employeeId || '').trim())) {
+    throw new Error('لا يمكنك اعتماد/رفض سلفة خارج فريقك.');
+  }
+}
+
+function approveSalaryAdvance(payload, requester) {
+  payload = payload || {};
+  const advanceId = String(payload.id || '').trim();
+  if (!advanceId) throw new Error('معرّف السلفة مطلوب.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = ensureSalaryAdvancesSheet_();
+    const col = salaryAdvancesHeaderIndex_(sheet);
+    const rowIndex = findSalaryAdvanceRow_(sheet, advanceId, Number(payload.rowIndex) || 0);
+    if (rowIndex < 2) throw new Error('لم يتم العثور على سجل السلفة.');
+    const width = Math.max(sheet.getLastColumn(), SALARY_ADVANCES_HEADERS.length);
+    const row = sheet.getRange(rowIndex, 1, 1, width).getValues()[0];
+    const employeeId = String(row[col('employeeId', 1)] || '').trim();
+    assertCanDecideSalaryAdvance_(requester, employeeId);
+    const by = String((requester && requester.name) || payload.approvedBy || '').trim();
+    const now = new Date().toISOString();
+    row[col('approvalStatus', 11)] = 'approved';
+    row[col('approvedBy', 12)] = by;
+    row[col('approvedAt', 13)] = now;
+    row[col('rejectionReason', 14)] = '';
+    row[col('rejectionBy', 15)] = '';
+    row[col('lastEditedBy', 16)] = by;
+    row[col('lastEditedAt', 17)] = now;
+    sheet.getRange(rowIndex, 1, 1, width).setValues([row]);
+    SpreadsheetApp.flush();
+    return { status: 'success', message: 'تم اعتماد السلفة.', id: advanceId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function rejectSalaryAdvance(payload, requester) {
+  payload = payload || {};
+  const reason = String(payload.reason || '').trim();
+  if (!reason) throw new Error('يرجى كتابة سبب الرفض.');
+  const advanceId = String(payload.id || '').trim();
+  if (!advanceId) throw new Error('معرّف السلفة مطلوب.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = ensureSalaryAdvancesSheet_();
+    const col = salaryAdvancesHeaderIndex_(sheet);
+    const rowIndex = findSalaryAdvanceRow_(sheet, advanceId, Number(payload.rowIndex) || 0);
+    if (rowIndex < 2) throw new Error('لم يتم العثور على سجل السلفة.');
+    const width = Math.max(sheet.getLastColumn(), SALARY_ADVANCES_HEADERS.length);
+    const row = sheet.getRange(rowIndex, 1, 1, width).getValues()[0];
+    const employeeId = String(row[col('employeeId', 1)] || '').trim();
+    assertCanDecideSalaryAdvance_(requester, employeeId);
+    const by = String((requester && requester.name) || payload.rejectionBy || '').trim();
+    const now = new Date().toISOString();
+    row[col('approvalStatus', 11)] = 'rejected';
+    row[col('rejectionReason', 14)] = reason;
+    row[col('rejectionBy', 15)] = by;
+    row[col('approvedBy', 12)] = '';
+    row[col('approvedAt', 13)] = '';
+    row[col('lastEditedBy', 16)] = by;
+    row[col('lastEditedAt', 17)] = now;
+    sheet.getRange(rowIndex, 1, 1, width).setValues([row]);
+    SpreadsheetApp.flush();
+    return { status: 'success', message: 'تم رفض السلفة.', id: advanceId };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ===============================================================
@@ -4025,7 +4427,7 @@ function ensurePaymentMethodsSheet_() {
 
 function getPaymentMethods_() {
   const sheet = ensurePaymentMethodsSheet_();
-  const values = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+  const values = sheet.getRange(2, 1, Math.max(sheet.getLastRow(), 1), 1).getValues();
   const seen = new Set();
   const list = [];
   values.forEach(row => {
@@ -4568,7 +4970,7 @@ function saveMonthlyPlan_(payload, emp) {
     headerSheet.getRange(appendAt, 1, 1, MONTHLY_PLANS_HEADERS.length).setValues([headerValues]);
   }
   if (hidx('planId') !== -1) {
-    headerSheet.getRange(2, hidx('planId') + 1, Math.max(headerSheet.getLastRow() - 1, 1), 1).setNumberFormat('0');
+    if (headerSheet.getLastRow() >= 2) headerSheet.getRange(2, hidx('planId') + 1, headerSheet.getLastRow(), 1).setNumberFormat('0');
   }
   ensureMonthlyPlanDateTimeFormat_(headerSheet, 'updatedAt');
 

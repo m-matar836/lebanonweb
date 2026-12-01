@@ -9,6 +9,7 @@ const EXP_FALLBACK_CATEGORIES = ['مستلزمات', 'سيارة', 'طعام', '
 const EXP_FORM_CODE_FALLBACK = 'TM-PT-OL.00';
 const EXP_STATUS_DRAFT_LABEL = 'مسودة';
 const EXP_STATUS_APPROVED_LABEL = 'معتمدة';
+const EXP_STATUS_REJECTED_LABEL = 'مرفوضة';
 
 async function handleExpensesPage() {
     const view = document.getElementById('view-expenses');
@@ -72,9 +73,13 @@ const prPrintedAt = document.getElementById('prPrintedAt');
         try { return JSON.parse(localStorage.getItem('currentUser') || sessionStorage.getItem('currentUser') || 'null'); }
         catch (e) { return null; }
     };
-    const isAdmin = () => String(currentUser()?.role || '').trim().toLowerCase() === 'admin';
-    // الاعتماد متاح للإداري والمدير والمدقق (نفس قاعدة approveExpenses في Code.gs).
-    const canApprove = () => ['admin', 'manager', 'auditor'].includes(String(currentUser()?.role || '').trim().toLowerCase());
+    const userRole = () => String(currentUser()?.role || currentUser()?.systemRole || '').trim().toLowerCase();
+    const isAdmin = () => userRole() === 'admin';
+    const isManager = () => userRole() === 'manager';
+    // الاعتماد/الرفض: إداري أو مدير أو مدقق
+    const canApprove = () => ['admin', 'manager', 'auditor'].includes(userRole());
+    // إدارة قائمة الأوراق: إداري أو مدير (المدير يرى فريقه فقط من السيرفر)
+    const canManageSheets = () => isAdmin() || isManager() || userRole() === 'auditor';
 
     // خيار «معتمدة» يقبل الاعتماد، وهو متاح للإداري والمدير والمدقق فقط
     // (نفس قاعدة approveExpenses في Code.gs). لغيرهم نخفي الحقل ونكتفي بالشارة.
@@ -87,7 +92,7 @@ const prPrintedAt = document.getElementById('prPrintedAt');
             return;
         }
         statusSelect.disabled = true;
-        if (hint) hint.textContent = 'الحالة تُدار من «إدارة أوراق المصاريف» لدى الإداري.';
+        if (hint) hint.textContent = 'الحالة تُدار من «إدارة أوراق المصاريف» لدى المدير/الإداري.';
     }
 
     let categories = EXP_FALLBACK_CATEGORIES.slice();
@@ -136,9 +141,11 @@ const prPrintedAt = document.getElementById('prPrintedAt');
     let currentStatus = EXP_STATUS_DRAFT_LABEL;
 
     function renderStatus(status) {
-        currentStatus = status === EXP_STATUS_APPROVED_LABEL ? EXP_STATUS_APPROVED_LABEL : EXP_STATUS_DRAFT_LABEL;
+        currentStatus = status === EXP_STATUS_APPROVED_LABEL ? EXP_STATUS_APPROVED_LABEL
+            : (status === EXP_STATUS_REJECTED_LABEL ? EXP_STATUS_REJECTED_LABEL : EXP_STATUS_DRAFT_LABEL);
         if (!statusWrap) return;
-        const cls = currentStatus === EXP_STATUS_APPROVED_LABEL ? 'bg-success' : 'bg-secondary';
+        const cls = currentStatus === EXP_STATUS_APPROVED_LABEL ? 'bg-success'
+            : (currentStatus === EXP_STATUS_REJECTED_LABEL ? 'bg-danger' : 'bg-secondary');
         statusWrap.innerHTML = `<span class="badge ${cls}">${esc(currentStatus)}</span>`;
     }
 
@@ -210,6 +217,7 @@ const prPrintedAt = document.getElementById('prPrintedAt');
         const tr = document.createElement('tr');
         // حقول السطر بلا required (السطر الفارغ طبيعي)، فنتحقق منها بأنفسنا
         // حتى لا يمنع المتصفح الإرسال برسالة عامة غير واضحة.
+        if(readRows().length<12)
         tr.innerHTML =
             `<td><select class="form-select form-select-sm exp-category">` +
                 `<option value="">اختر...</option>${categoryOptions(item.category || '')}` +
@@ -489,7 +497,7 @@ async function submitHandler(e) {
     // ---------- إدارة الأوراق (أدمن) ----------
 
     async function loadSheetsList() {
-        if (!isAdmin() || !sheetsBody) return;
+        if (!canManageSheets() || !sheetsBody) return;
         sheetsBody.innerHTML = '<tr><td colspan="7" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i> جاري التحميل...</td></tr>';
         try {
             const result = await apiGet('getExpensesList', {});
@@ -508,20 +516,31 @@ async function submitHandler(e) {
         }
         sheetsBody.innerHTML = days.map(d => {
             const approved = d.status === EXP_STATUS_APPROVED_LABEL;
-            const badge = approved ? '<span class="badge bg-success">معتمدة</span>' : '<span class="badge bg-secondary">مسودة</span>';
-            const approveBtn = approved ? '' :
-                `<button type="button" class="btn btn-sm btn-outline-success approve-exp-sheet" data-date="${esc(d.dateKey)}" title="اعتماد الورقة"><i class="fa-solid fa-check"></i></button>`;
+            const rejected = d.status === EXP_STATUS_REJECTED_LABEL || d.status === 'مرفوضة';
+            let badge = '<span class="badge bg-secondary">مسودة</span>';
+            if (approved) badge = '<span class="badge bg-success">معتمدة</span>';
+            else if (rejected) badge = '<span class="badge bg-danger">مرفوضة</span>';
+            const approveBtn = (approved || !canApprove()) ? '' :
+                `<button type="button" class="btn btn-sm btn-outline-success approve-exp-sheet" data-date="${esc(d.dateKey)}" title="اعتماد"><i class="fa-solid fa-check"></i></button>`;
+            const rejectBtn = (approved || rejected || !canApprove()) ? '' :
+                `<button type="button" class="btn btn-sm btn-outline-warning reject-exp-sheet" data-date="${esc(d.dateKey)}" title="رفض"><i class="fa-solid fa-xmark"></i></button>`;
+            const deleteBtn = isAdmin()
+                ? `<button type="button" class="btn btn-sm btn-outline-danger delete-exp-sheet" data-date="${esc(d.dateKey)}" title="حذف الورقة"><i class="fa-solid fa-trash-can"></i></button>`
+                : '';
+            const who = d.enteredBy ? `<div class="small text-muted">${esc(d.enteredBy)}</div>` : '';
+            const reason = rejected && d.rejectionReason ? `<div class="small text-danger">سبب الرفض: ${esc(d.rejectionReason)}</div>` : '';
             return `<tr>
-                <td><b>${esc(dateLabel(d.dateKey))}</b><div class="small text-muted" dir="ltr">${esc(d.tabName)}</div></td>
+                <td><b>${esc(dateLabel(d.dateKey))}</b><div class="small text-muted" dir="ltr">${esc(d.tabName)}</div>${who}${reason}</td>
                 <td>${esc(d.governorate || '—')}</td>
                 <td dir="ltr">${esc(d.formNumber || '—')}</td>
                 <td>${d.count}</td>
                 <td>${money(d.total)}</td>
                 <td>${badge}</td>
                 <td class="text-nowrap">
-                    <button type="button" class="btn btn-sm btn-outline-primary open-exp-sheet" data-date="${esc(d.dateKey)}" title="فتح الورقة"><i class="fa-solid fa-eye"></i></button>
+                    <button type="button" class="btn btn-sm btn-outline-primary open-exp-sheet" data-date="${esc(d.dateKey)}" title="فتح / تعديل"><i class="fa-solid fa-pen-to-square"></i></button>
                     ${approveBtn}
-                    <button type="button" class="btn btn-sm btn-outline-danger delete-exp-sheet" data-date="${esc(d.dateKey)}" title="حذف الورقة"><i class="fa-solid fa-trash-can"></i></button>
+                    ${rejectBtn}
+                    ${deleteBtn}
                 </td>
             </tr>`;
         }).join('');
@@ -539,6 +558,9 @@ async function submitHandler(e) {
         });
         sheetsBody.querySelectorAll('.approve-exp-sheet').forEach(btn => {
             btn.addEventListener('click', () => approveSheetHandler(btn.dataset.date));
+        });
+        sheetsBody.querySelectorAll('.reject-exp-sheet').forEach(btn => {
+            btn.addEventListener('click', () => rejectSheetHandler(btn.dataset.date));
         });
     }
 
@@ -695,8 +717,17 @@ async function submitHandler(e) {
         <div class="exp-print-total-row">
             <span class="exp-print-total-label">الإجمالي</span>
             <span class="exp-print-total-words">${esc2(amountInArabicWords(total))} $</span>
-            <span class="exp-print-total-value">${esc2(money(total))}</span>
-        </div>
+            <span class="exp-print-total-value">${esc2(money(total))}</span></br>
+            </div>
+            <div class="exp-print-total-row">
+            <span class="exp-print-value exp-print-total-label">مشرف البيانات</span>
+            <span class="exp-print-value exp-print-total-label" style="position:absolute;left:45%">مشرف الترويج</span>
+            <span class="exp-print-value exp-print-total-label" style="position:absolute;left:5%">الإدارة التجارية</span>
+            </div>
+             <div class="exp-print-total-row">
+            <span class="exp-print-value" style="position:absolute;left:81%">عمر الأخرس</span>
+            <span class="exp-print-value" style="position:absolute;left:6%">أ.خالد الحموي</span>
+            </div>
         </body></html>`);
         w.document.close();
         w.focus();
@@ -774,15 +805,20 @@ async function submitHandler(e) {
 
     // العودة إلى الصفحة بعد التنقّل: حدّث قائمة الأوراق للمدير فقط.
     // (المُنشِّط يعمل مرة واحدة لكل جلسة، فتسجيل المستمع كافٍ.)
-    if (isAdmin()) window.addEventListener('spaViewRevisited', loadSheetsList);
+    if (canManageSheets()) window.addEventListener('spaViewRevisited', loadSheetsList);
 
     // V72: تعديل الشيت وزر «تحديث البيانات» ينتهيان في نفس الكاش، وقبل V72 لم
     // تكن هذه الشاشة تستمع لهما — فكان الكاش يُحدَّث وهذه الشاشة لا تعرضه.
     // اليوم المعروض يُعاد تحميله فقط إن لم توجد مسودة مكتوبة: setRows تمسح
     // ما كتبه المستخدم، والتحديث التلقائي يجب ألّا يمسح عملاً غير محفوظ.
     window.addEventListener('appDataRefreshed', async () => {
-        if (isAdmin()) await loadSheetsList();
-        let hasDraft = false;
+        if (canManageSheets()) {
+        if (adminCard) adminCard.style.display = '';
+        await loadSheetsList();
+    } else if (adminCard) {
+        adminCard.style.display = 'none';
+    }
+    let hasDraft = false;
         try {
             const raw = localStorage.getItem(expDraftKey());
             const draft = raw ? JSON.parse(raw) : null;
@@ -800,7 +836,7 @@ async function submitHandler(e) {
     if (!restoreDraft()) setRows([]);
     syncHeader();
     await loadDay(true);
-    if (isAdmin()) await loadSheetsList();
+    if (canManageSheets()) { if (adminCard) adminCard.style.display = ''; await loadSheetsList(); }
 }
 
 if (typeof registerView === 'function') registerView('expenses', handleExpensesPage);

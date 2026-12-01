@@ -19,14 +19,24 @@ async function handleMonthlyPlanPage() {
     const statPlanned = document.getElementById('mpStatPlanned');
 
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({
-        '&': '&', '<': '<', '>': '>', '"': '"', "'": "'"
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
     }[ch]));
 
     const notify = (msg, isErr = false) => {
-        if (typeof window.showToast === 'function') { window.showToast(msg, isErr); return; }
+        if (typeof window.showToast === 'function') {
+            window.showToast(msg, isErr);
+            return;
+        }
         const container = document.getElementById('toast-notification');
         const node = container?.querySelector('.toast-message');
-        if (!container || !node) { alert(msg); return; }
+        if (!container || !node) {
+            alert(msg);
+            return;
+        }
         node.textContent = String(msg ?? '');
         node.classList.toggle('error', isErr);
         container.classList.add('show');
@@ -41,8 +51,12 @@ async function handleMonthlyPlanPage() {
     const prevMonthKey = (mKey) => {
         const m = String(mKey || '').match(/^(\d{4})-(\d{2})$/);
         if (!m) return '';
-        let y = Number(m[1]), mo = Number(m[2]) - 1;
-        if (mo < 1) { mo = 12; y -= 1; }
+        let y = Number(m[1]);
+        let mo = Number(m[2]) - 1;
+        if (mo < 1) {
+            mo = 12;
+            y -= 1;
+        }
         return `${y}-${String(mo).padStart(2, '0')}`;
     };
 
@@ -100,7 +114,9 @@ async function handleMonthlyPlanPage() {
         const parts = [`<option value="">${esc(placeholder)}</option>`];
         for (const opt of options) {
             const v = String(opt ?? '');
-            parts.push(`<option value="${esc(v)}" ${v === safeVal ? 'selected' : ''}>${esc(v)}</option>`);
+            parts.push(
+                `<option value="${esc(v)}" ${v === safeVal ? 'selected' : ''}>${esc(v)}</option>`
+            );
         }
         el.innerHTML = parts.join('');
         el.value = safeVal;
@@ -124,6 +140,7 @@ async function handleMonthlyPlanPage() {
         if (statusMsg) statusMsg.textContent = `تعذر تحميل البيانات الأساسية: ${err.message || err}`;
         return;
     }
+
     const locations = Array.isArray(db?.locations) ? db.locations : [];
     const employees = Array.isArray(db?.employees) ? db.employees : [];
     const campaigns = Array.isArray(db?.campaigns)
@@ -131,9 +148,23 @@ async function handleMonthlyPlanPage() {
         : Object.keys(db?.products || {});
 
     const govs = [...new Set(locations.map(l => String(l.gov ?? '').trim()).filter(Boolean))];
-    const regionsForGov = (gov) => [...new Set(locations.filter(l => String(l.gov ?? '').trim() === gov).map(l => String(l.region ?? '').trim()).filter(Boolean))];
-    const marketsForRegion = (gov, reg) => [...new Set(locations.filter(l => String(l.gov ?? '').trim() === gov && (!reg || String(l.region ?? '').trim() === reg)).map(l => String(l.market ?? l.name ?? '').trim()).filter(Boolean))];
-    const campaignNames = [...new Set(campaigns.map(c => typeof c === 'string' ? c.trim() : String(c?.name ?? c?.campaign ?? '').trim()).filter(Boolean))];
+    const regionsForGov = (gov) => [...new Set(
+        locations
+            .filter(l => String(l.gov ?? '').trim() === gov)
+            .map(l => String(l.region ?? '').trim())
+            .filter(Boolean)
+    )];
+    const marketsForRegion = (gov, reg) => [...new Set(
+        locations
+            .filter(l => String(l.gov ?? '').trim() === gov && (!reg || String(l.region ?? '').trim() === reg))
+            .map(l => String(l.market ?? l.name ?? '').trim())
+            .filter(Boolean)
+    )];
+    const campaignNames = [...new Set(
+        campaigns
+            .map(c => (typeof c === 'string' ? c.trim() : String(c?.name ?? c?.campaign ?? '').trim()))
+            .filter(Boolean)
+    )];
 
     const positionOf = (employee) => String(employee?.jobPosition ?? employee?.role ?? '').trim();
     const isCoordinatorRole = (employee) => /منسق|مسؤول\s+(?:ال)?منطقة|مسؤول\s+جرد/.test(positionOf(employee));
@@ -154,7 +185,7 @@ async function handleMonthlyPlanPage() {
         const seen = new Set(queue);
         while (queue.length) {
             const current = queue.shift();
-            employees.forEach(e => {
+            employees.forEach((e) => {
                 const n = String(e.name || '').trim();
                 const nn = normName(n);
                 if (!n || seen.has(nn)) return;
@@ -189,6 +220,7 @@ async function handleMonthlyPlanPage() {
     const finalCoordinators = [...new Set(coordinatorsList)];
 
     if (monthInput && !monthInput.value) monthInput.value = currentMonthKey();
+
     if (coordSelect) {
         if (isRegularUser) {
             coordSelect.innerHTML = myName
@@ -196,9 +228,11 @@ async function handleMonthlyPlanPage() {
                 : `<option value="">لا يوجد منسق مرتبط بحسابك</option>`;
             coordSelect.value = myName || '';
             coordSelect.disabled = true;
+            coordSelect.dataset.locked = '1';
             coordSelect.title = 'المنسق ثابت على حسابك ولا يمكن تغييره';
         } else {
             coordSelect.disabled = false;
+            delete coordSelect.dataset.locked;
             coordSelect.title = '';
             coordSelect.innerHTML = `<option value="">اختر المنسق...</option>` +
                 finalCoordinators.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
@@ -262,31 +296,42 @@ async function handleMonthlyPlanPage() {
 
     const applyStatusFilter = () => {
         const f = String(filterStatusSelect?.value || '').trim();
-        tbody?.querySelectorAll('tr').forEach(tr => {
+        tbody?.querySelectorAll('tr').forEach((tr) => {
             const st = tr.querySelector('.mp-status')?.value || '';
             tr.style.display = (!f || st === f) ? '' : 'none';
         });
     };
 
-    const readRow = (tr) => {
+    const valOf = (tr, sel) => {
+        const el = tr.querySelector(sel);
+        if (!el) return '';
         const jq = window.jQuery || window.$;
-        const valOf = (sel) => {
-            const el = tr.querySelector(sel);
-            if (!el) return '';
-            if (hasSelect2(el)) return String(jq(el).val() ?? '').trim();
-            return String(el.value ?? '').trim();
-        };
+        if (hasSelect2(el) && jq) return String(jq(el).val() ?? '').trim();
+        return String(el.value ?? '').trim();
+    };
+
+    const readRow = (tr) => {
         const item = {
-            date: valOf('.mp-date'),
-            governorate: valOf('.mp-gov'),
-            region: valOf('.mp-reg'),
-            marketName: valOf('.mp-market'),
-            campaign: valOf('.mp-campaign'),
-            status: valOf('.mp-status') || 'مخطط',
-            notes: valOf('.mp-notes')
+            date: valOf(tr, '.mp-date'),
+            governorate: valOf(tr, '.mp-gov'),
+            region: valOf(tr, '.mp-reg'),
+            marketName: valOf(tr, '.mp-market'),
+            campaign: valOf(tr, '.mp-campaign'),
+            status: valOf(tr, '.mp-status') || 'مخطط',
+            notes: valOf(tr, '.mp-notes')
         };
         if (tr.__planId !== '' && tr.__planId != null) item.planId = tr.__planId;
         return item;
+    };
+
+    /** صف فارغ = لا محافظة/منطقة/محل/حملة/ملاحظات (التاريخ والحالة لهما افتراضيات) */
+    const isRowBlank = (tr) => {
+        const gov = valOf(tr, '.mp-gov');
+        const reg = valOf(tr, '.mp-reg');
+        const market = valOf(tr, '.mp-market');
+        const camp = valOf(tr, '.mp-campaign');
+        const notes = valOf(tr, '.mp-notes');
+        return !gov && !reg && !market && !camp && !notes;
     };
 
     const addPlanRow = (item = {}) => {
@@ -294,44 +339,46 @@ async function handleMonthlyPlanPage() {
         const tr = document.createElement('tr');
         const pid = Number(item.planId);
         tr.__planId = (Number.isFinite(pid) && pid > 0) ? pid : '';
+
         const initGov = String(item.governorate || '');
         const initReg = String(item.region || '');
         const initMarket = String(item.marketName || '');
         const initCamp = String(item.campaign || '');
         const initStatus = String(item.status || 'مخطط');
-        const initDate = String(item.date || (monthInput?.value ? `${monthInput.value}-01` : ''));
+        // لا نضع تاريخاً افتراضياً حتى لا يُحسب السطر «غير فارغ» بالخطأ
+        const initDate = String(item.date || '');
 
         const regs = regionsForGov(initGov);
         const mkts = marketsForRegion(initGov, initReg);
 
         tr.innerHTML = `
-            <td><input type="date" class="form-control form-control-sm mp-date" value="${esc(initDate)}" required></td>
+            <td><input type="date" class="form-control form-control-sm mp-date" value="${esc(initDate)}"></td>
             <td>
-                <select class="form-select form-select-sm mp-gov" required>
+                <select class="form-select form-select-sm mp-gov">
                     <option value="">ابحث عن المحافظة...</option>
                     ${govs.map(g => `<option value="${esc(g)}" ${g === initGov ? 'selected' : ''}>${esc(g)}</option>`).join('')}
                 </select>
             </td>
             <td>
-                <select class="form-select form-select-sm mp-reg" required>
+                <select class="form-select form-select-sm mp-reg">
                     <option value="">ابحث عن المنطقة...</option>
                     ${regs.map(r => `<option value="${esc(r)}" ${r === initReg ? 'selected' : ''}>${esc(r)}</option>`).join('')}
                 </select>
             </td>
             <td>
-                <select class="form-select form-select-sm mp-market" required>
+                <select class="form-select form-select-sm mp-market">
                     <option value="">ابحث عن المحل / النقطة...</option>
                     ${mkts.map(m => `<option value="${esc(m)}" ${m === initMarket ? 'selected' : ''}>${esc(m)}</option>`).join('')}
                 </select>
             </td>
             <td>
-                <select class="form-select form-select-sm mp-campaign" required>
+                <select class="form-select form-select-sm mp-campaign">
                     <option value="">ابحث عن الحملة...</option>
                     ${campaignNames.map(name => `<option value="${esc(name)}" ${name === initCamp ? 'selected' : ''}>${esc(name)}</option>`).join('')}
                 </select>
             </td>
             <td>
-                <select class="form-select form-select-sm mp-status" required>
+                <select class="form-select form-select-sm mp-status">
                     <option value="مخطط" ${initStatus === 'مخطط' ? 'selected' : ''}>مخطط</option>
                     <option value="منفّذ" ${initStatus === 'منفّذ' ? 'selected' : ''}>منفّذ</option>
                     <option value="مؤجل" ${initStatus === 'مؤجل' ? 'selected' : ''}>مؤجل</option>
@@ -380,7 +427,6 @@ async function handleMonthlyPlanPage() {
 
         bindSelectChange(mktSel, markPlanDirty);
         bindSelectChange(campSel, markPlanDirty);
-
         bindSelectChange(statusSel, () => {
             updateStats();
             applyStatusFilter();
@@ -414,24 +460,31 @@ async function handleMonthlyPlanPage() {
             return false;
         }
         if (!force && !confirmReplaceDraft()) return false;
+
         const requestId = ++loadSequence;
         setPlanBusy(true);
-        if (statusMsg && !silent) statusMsg.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جاري تحميل الخطة...';
+        if (statusMsg && !silent) {
+            statusMsg.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جاري تحميل الخطة...';
+        }
+
         try {
             const res = await apiGet('getMonthlyPlan', { monthKey: mKey, coordinator: coord });
             if (requestId !== loadSequence) return false;
             if (!res || res.status !== 'success') throw new Error(res?.message || 'تعذر تحميل الخطة');
+
             clearRows();
-            (res.items || []).forEach(it => addPlanRow(it));
-            if (!(res.items || []).length) addPlanRow();
+            const items = Array.isArray(res.items) ? res.items : [];
+            items.forEach(it => addPlanRow(it));
+            if (!items.length) addPlanRow();
+
             planDirty = false;
             activeMonthKey = mKey;
             activeCoordinator = coord;
             updateStats();
+
             if (statusMsg) {
-                const count = (res.items || []).length;
-                statusMsg.textContent = count
-                    ? `تم تحميل ${count} سطر للمنسق (${coord}) لشهر ${mKey}.`
+                statusMsg.textContent = items.length
+                    ? `تم تحميل ${items.length} سطر للمنسق (${coord}) لشهر ${mKey}.`
                     : `لا توجد خطة محفوظة للمنسق (${coord}) لشهر ${mKey} — يمكنك الإضافة ثم الحفظ.`;
             }
             return true;
@@ -460,11 +513,21 @@ async function handleMonthlyPlanPage() {
             ['.mp-campaign', 'الحملة'],
             ['.mp-status', 'الحالة']
         ];
-        for (let i = 0; i < rows.length; i += 1) {
-            const missing = requiredFields.filter(([selector]) =>
-                !String(rows[i].querySelector(selector)?.value || '').trim());
+
+        // تجاهل الصفوف الفارغة بالكامل — هذا يمنع إرسال أسطر فاضية
+        const activeRows = rows.filter(tr => !isRowBlank(tr));
+
+        if (!activeRows.length) {
+            notify('أضف زيارة واحدة مكتملة على الأقل قبل الحفظ.', true);
+            if (statusMsg) statusMsg.textContent = 'لا توجد صفوف مكتملة للحفظ.';
+            return;
+        }
+
+        for (let i = 0; i < activeRows.length; i += 1) {
+            const tr = activeRows[i];
+            const missing = requiredFields.filter(([selector]) => !valOf(tr, selector));
             if (!missing.length) continue;
-            const firstMissing = rows[i].querySelector(missing[0][0]);
+            const firstMissing = tr.querySelector(missing[0][0]);
             firstMissing?.focus?.();
             firstMissing?.reportValidity?.();
             const message = `السطر ${i + 1}: الحقول المطلوبة هي ${missing.map(([, label]) => label).join('، ')}.`;
@@ -472,10 +535,14 @@ async function handleMonthlyPlanPage() {
             notify(message, true);
             return;
         }
-        const items = rows.map(readRow);
+
+        const items = activeRows.map(readRow);
 
         setPlanBusy(true);
-        if (statusMsg) statusMsg.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جاري حفظ الخطة...';
+        if (statusMsg) {
+            statusMsg.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جاري حفظ الخطة...';
+        }
+
         try {
             const res = await apiPost('saveMonthlyPlan', {
                 monthKey: mKey,
@@ -483,12 +550,17 @@ async function handleMonthlyPlanPage() {
                 items
             });
             if (!res || res.status !== 'success') throw new Error(res?.message || 'تعذر الحفظ');
+
             planDirty = false;
             activeMonthKey = mKey;
             activeCoordinator = coord;
-            notify(`تم حفظ ${res.savedCount} زيارة في شيت ${res.sheetName} للمنسق ${coord}.`);
+            notify(`تم حفظ ${res.savedCount} زيارة في شيت ${res.sheetName || res.detailsSheetName || 'monthly_plans'} للمنسق ${coord}.`);
+
+            // إعادة التحميل من السيرفر بعد الحفظ
             await loadPlanForSelection(mKey, { force: true, silent: true });
-            if (statusMsg) statusMsg.textContent = `آخر حفظ ناجح: ${res.savedCount} زيارة (${mKey} — ${coord}).`;
+            if (statusMsg) {
+                statusMsg.textContent = `آخر حفظ ناجح: ${res.savedCount} زيارة (${mKey} — ${coord}).`;
+            }
         } catch (err) {
             if (statusMsg) statusMsg.textContent = `فشل حفظ الخطة: ${err.message || err}`;
             notify(`فشل حفظ الخطة: ${err.message || err}`, true);
@@ -512,7 +584,9 @@ async function handleMonthlyPlanPage() {
     const refreshSelectedPlan = () => {
         if (typeof currentRoute !== 'undefined' && currentRoute !== 'monthly-plan') return;
         if (planDirty) {
-            if (statusMsg) statusMsg.textContent = 'تم الحفاظ على تعديلاتك غير المحفوظة؛ احفظها قبل إعادة تحميل الخطة.';
+            if (statusMsg) {
+                statusMsg.textContent = 'تم الحفاظ على تعديلاتك غير المحفوظة؛ احفظها قبل إعادة تحميل الخطة.';
+            }
             return;
         }
         loadPlanForSelection(null, { force: true, silent: true });
@@ -526,8 +600,12 @@ async function handleMonthlyPlanPage() {
         const mKey = String(monthInput?.value || '').trim();
         const coord = String(coordSelect?.value || '').trim();
         const prev = prevMonthKey(mKey);
-        if (!prev || !coord) { notify('اختر الشهر والمنسق أولاً.', true); return; }
+        if (!prev || !coord) {
+            notify('اختر الشهر والمنسق أولاً.', true);
+            return;
+        }
         if (!confirmReplaceDraft()) return;
+
         setPlanBusy(true);
         try {
             const res = await apiGet('getMonthlyPlan', { monthKey: prev, coordinator: coord });
@@ -536,7 +614,7 @@ async function handleMonthlyPlanPage() {
                 return;
             }
             clearRows();
-            res.items.forEach(it => {
+            res.items.forEach((it) => {
                 const dayPart = Number(String(it.date || '').slice(8, 10)) || 1;
                 const [year, month] = mKey.split('-').map(Number);
                 const lastDay = new Date(year, month, 0).getDate();

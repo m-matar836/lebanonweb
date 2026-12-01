@@ -34,9 +34,20 @@ async function handleSalaryPage() {
     const notesInput = document.getElementById('salNotes');
     const submitBtn = form?.querySelector('[type="submit"]');
     const historyBody = document.getElementById('salHistoryBody');
+    let editingAdvanceId = '';
+    let editingRowIndex = 0;
     const totalBody = document.getElementById('salTotalBody');
+    // لا تسمح لفشل عرض الإشعار بإيقاف بقية دورة الحفظ (تفريغ النموذج
+    // وتحديث السجل). الاسم الصحيح المستخدم في بقية التطبيق هو showToast.
     const notify = (msg, isError = false) => {
-        if (typeof window.showToast === 'function') { window.showToast(msg, isError); return; }
+        try {
+            if (typeof window.showToast === 'function') {
+                window.showToast(msg, isError);
+                return;
+            }
+        } catch (toastError) {
+            console.warn('تعذر عرض إشعار السلفة:', toastError);
+        }
         const container = document.getElementById('toast-notification');
         const node = container?.querySelector('.toast-message');
         if (!container || !node) { console[isError ? 'error' : 'log'](msg); return; }
@@ -114,7 +125,7 @@ async function handleSalaryPage() {
 
     const salaryCacheKey = () => {
         const u = currentUser() || {};
-        return `salaryAdvances::${encodeURIComponent(String(u.id || u.username || 'anon'))}`;
+        return `salaryAdvances::v2::${encodeURIComponent(String(u.id || u.username || 'anon'))}`;
     };
     const SALARY_CACHE_TTL_MS = 2 * 60 * 1000;
     let salaryLoadInFlight = null;
@@ -130,6 +141,7 @@ async function handleSalaryPage() {
         const hasCache = Array.isArray(cached);
         const isFresh = hasCache && timestamp > 0 && (Date.now() - timestamp) < SALARY_CACHE_TTL_MS;
         if (!force && hasCache) {
+            window.__salaryAdvancesCache = cached;
             renderHistory(cached);
             if (isFresh || !navigator.onLine) return cached;
         }
@@ -143,11 +155,12 @@ async function handleSalaryPage() {
                     localStorage.setItem(key, JSON.stringify(rows));
                     localStorage.setItem(key + ':ts', String(Date.now()));
                 } catch (e) {}
+                window.__salaryAdvancesCache = rows;
                 renderHistory(rows);
                 return rows;
             } catch (e) {
                 if (hasCache) { renderHistory(cached); return cached; }
-                historyBody.innerHTML = `<tr><td colspan="7" class="text-center text-danger">${esc(e.message || e)}</td></tr>`;
+                historyBody.innerHTML = `<tr><td colspan="9" class="text-center text-danger">${esc(e.message || e)}</td></tr>`;
                 return [];
             } finally {
                 salaryLoadInFlight = null;
@@ -159,10 +172,11 @@ async function handleSalaryPage() {
     function renderHistory(advances) {
         if (!historyBody) return;
         if (!advances.length) {
-            historyBody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">لا توجد سلف مسجلة بعد.</td></tr>';
+            historyBody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-4">لا توجد سلف مسجلة بعد.</td></tr>';
             renderTotals([]);
             return;
         }
+            const canDecide = isManagerOrAdmin();
             historyBody.innerHTML = advances.map(a => {
                 const isDeduction = a.type === 'deduction';
                 const isLoan = a.type === 'loan';
@@ -173,20 +187,169 @@ async function handleSalaryPage() {
                 const installmentsCell = isLoan && installments > 0
                     ? `<span class="badge bg-info text-dark" dir="ltr">${installments}</span>`
                     : '<span class="text-muted">—</span>';
+                const st = String(a.approvalStatus || 'approved').toLowerCase();
+                let statusBadge = '<span class="badge bg-secondary">قيد المراجعة</span>';
+                if (st === 'approved') statusBadge = '<span class="badge bg-success">معتمدة</span>';
+                else if (st === 'rejected') statusBadge = '<span class="badge bg-danger">مرفوضة</span>';
+                const reason = st === 'rejected' && a.rejectionReason
+                    ? `<div class="small text-danger">سبب: ${esc(a.rejectionReason)}</div>`
+                    : '';
+                const idAttr = esc(a.id || '');
+                const rowAttr = esc(String(a.rowIndex || ''));
+                let actions = '';
+                const canEditRow = canDecide || (st !== 'approved' && String(a.employeeId || '') === String((currentUser() || {}).id || ''));
+                if (canEditRow) {
+                    actions += `<button type="button" class="btn btn-sm btn-outline-primary sal-edit-btn" data-id="${idAttr}" data-row="${rowAttr}" title="تعديل"><i class="fa-solid fa-pen"></i></button> `;
+                }
+                if (canDecide && st === 'pending') {
+                    actions += `
+                        <button type="button" class="btn btn-sm btn-outline-success sal-approve-btn" data-id="${idAttr}" data-row="${rowAttr}" title="اعتماد"><i class="fa-solid fa-check"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-warning sal-reject-btn" data-id="${idAttr}" data-row="${rowAttr}" title="رفض"><i class="fa-solid fa-xmark"></i></button>`;
+                } else if (canDecide && st === 'rejected') {
+                    actions += `<button type="button" class="btn btn-sm btn-outline-success sal-approve-btn" data-id="${idAttr}" data-row="${rowAttr}" title="اعتماد بعد الرفض"><i class="fa-solid fa-check"></i></button>`;
+                }
+                if (!actions.trim()) actions = '<span class="text-muted">—</span>';
                 return `<tr>
                 <td>${esc(a.date || '')}</td>
                 <td>${esc(a.employeeName || '')}</td>
                 <td>${badge}</td>
                 <td dir="ltr">${money(a.amount)}</td>
                 <td>${installmentsCell}</td>
-                <td>${esc(a.notes || '')}</td>
-                <td>${esc(a.createdByName || '')}</td>
+                <td>${esc(a.notes || '')}${reason}</td>
+                <td>${esc(a.createdByName || '')}${a.lastEditedBy ? `<div class="small text-muted">عدّلها: ${esc(a.lastEditedBy)}</div>` : ''}</td>
+                <td>${statusBadge}</td>
+                <td class="text-nowrap">${actions}</td>
             </tr>`;
             }).join('');
-        renderTotals(advances);
+            bindSalaryDecisionButtons();
+            // الأرصدة تعتمد فقط السجلات المعتمدة
+            renderTotals(advances.filter(a => String(a.approvalStatus || 'approved').toLowerCase() === 'approved'));
     }
 
-    function renderTotals(advances) {
+    
+    async function approveSalaryHandler(id, rowIndex) {
+        if (!confirm('اعتماد هذه السلفة؟')) return;
+        try {
+            const result = await apiPost('approveSalaryAdvance', {
+                id,
+                rowIndex: Number(rowIndex) || 0,
+                approvedBy: (currentUser() || {}).name || ''
+            });
+            if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الاعتماد');
+            notify(result.message || 'تم الاعتماد.');
+            await loadHistory();
+        } catch (e) {
+            notify(`تعذر الاعتماد: ${e.message || e}`, true);
+        }
+    }
+
+    async function rejectSalaryHandler(id, rowIndex) {
+        const reason = (window.prompt('سبب رفض السلفة:') || '').trim();
+        if (!reason) { notify('يرجى كتابة سبب الرفض.', true); return; }
+        try {
+            const result = await apiPost('rejectSalaryAdvance', {
+                id,
+                rowIndex: Number(rowIndex) || 0,
+                reason,
+                rejectionBy: (currentUser() || {}).name || ''
+            });
+            if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الرفض');
+            notify(result.message || 'تم الرفض.');
+            await loadHistory();
+        } catch (e) {
+            notify(`تعذر الرفض: ${e.message || e}`, true);
+        }
+    }
+
+    function bindSalaryDecisionButtons() {
+        if (!historyBody) return;
+        historyBody.querySelectorAll('.sal-approve-btn').forEach(btn => {
+            btn.addEventListener('click', () => approveSalaryHandler(btn.dataset.id, btn.dataset.row));
+        });
+        historyBody.querySelectorAll('.sal-reject-btn').forEach(btn => {
+            btn.addEventListener('click', () => rejectSalaryHandler(btn.dataset.id, btn.dataset.row));
+        });
+        historyBody.querySelectorAll('.sal-edit-btn').forEach(btn => {
+            btn.addEventListener('click', () => startEditSalary(btn.dataset.id, btn.dataset.row));
+        });
+    }
+
+    function clearEditMode() {
+        editingAdvanceId = '';
+        editingRowIndex = 0;
+        if (submitBtn) {
+            submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane me-1"></i> حفظ';
+        }
+        const cancelBtn = document.getElementById('salCancelEditBtn');
+        if (cancelBtn) cancelBtn.classList.add('d-none');
+    }
+
+    async function startEditSalary(id, rowIndex) {
+        const rows = Array.isArray(window.__salaryAdvancesCache) ? window.__salaryAdvancesCache : [];
+        let row = rows.find(a => String(a.id || '') === String(id || ''));
+        if (!row && Number(rowIndex) > 0) {
+            row = rows.find(a => Number(a.rowIndex) === Number(rowIndex));
+        }
+        if (!row) {
+            // أعد التحميل ثم حاول
+            try {
+                const result = await apiGet('getSalaryAdvances', {});
+                const list = Array.isArray(result?.advances) ? result.advances : [];
+                window.__salaryAdvancesCache = list;
+                row = list.find(a => String(a.id || '') === String(id || ''));
+            } catch (e) {}
+        }
+        if (!row) {
+            notify('تعذر تحميل بيانات السلفة للتعديل.', true);
+            return;
+        }
+        editingAdvanceId = String(row.id || id || '');
+        editingRowIndex = Number(row.rowIndex || rowIndex) || 0;
+
+        if (dateInput) dateInput.value = String(row.date || '').slice(0, 10);
+        if (isManagerOrAdmin() && employeeSelect) {
+            // تأكد من وجود الخيار
+            const eid = String(row.employeeId || '');
+            if (eid && ![...employeeSelect.options].some(o => o.value === eid)) {
+                const opt = document.createElement('option');
+                opt.value = eid;
+                opt.textContent = row.employeeName || eid;
+                employeeSelect.appendChild(opt);
+            }
+            employeeSelect.value = eid;
+        }
+        if (typeSelect) {
+            typeSelect.value = row.type || 'advance';
+            typeSelect.dispatchEvent(new Event('change'));
+        }
+        if (amountInput) amountInput.value = row.amount ?? '';
+        if (notesInput) notesInput.value = row.notes || '';
+        if (installmentsInput) {
+            installmentsInput.value = row.type === 'loan' ? (row.installments || '') : '';
+        }
+        if (submitBtn) {
+            submitBtn.innerHTML = '<i class="fa-solid fa-floppy-disk me-1"></i> حفظ التعديل';
+        }
+        let cancelBtn = document.getElementById('salCancelEditBtn');
+        if (!cancelBtn && form) {
+            cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.id = 'salCancelEditBtn';
+            cancelBtn.className = 'btn btn-outline-secondary w-100 mt-2';
+            cancelBtn.innerHTML = '<i class="fa-solid fa-xmark me-1"></i> إلغاء التعديل';
+            cancelBtn.addEventListener('click', () => {
+                clearEditMode();
+                form.reset();
+                if (!isManagerOrAdmin()) loadEmployees();
+            });
+            form.appendChild(cancelBtn);
+        }
+        if (cancelBtn) cancelBtn.classList.remove('d-none');
+        form?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        notify('وضع التعديل: عدّل الحقول ثم اضغط «حفظ التعديل».');
+    }
+
+function renderTotals(advances) {
         if (!totalBody) return;
         const totals = {};
         advances.forEach(a => {
@@ -241,18 +404,65 @@ async function handleSalaryPage() {
         salarySubmitInFlight = true;
         try {
             const requestId = salaryRequestId();
-            const result = await apiPost('saveSalaryAdvance', { employeeId, amount, type, notes, date, installments, requestId });
+                        let result;
+            if (editingAdvanceId) {
+                result = await apiPost('updateSalaryAdvance', {
+                    id: editingAdvanceId,
+                    rowIndex: editingRowIndex,
+                    employeeId,
+                    amount,
+                    type,
+                    notes,
+                    date,
+                    installments
+                });
+            } else {
+                result = await apiPost('saveSalaryAdvance', { employeeId, amount, type, notes, date, installments, requestId });
+            }
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الحفظ');
-            notify(result.message || 'تم حفظ السلفية بنجاح.');
-            try { localStorage.removeItem(salaryCacheKey()); } catch (e) { /* تجاهل فشل التخزين المحلي */ }
-            if (isManagerOrAdmin()) form.reset();
+            notify(result.message || (editingAdvanceId ? 'تم تعديل السلفة بنجاح.' : 'تم حفظ السلفة بنجاح.'));
+            clearEditMode();
+            try {
+                const key = salaryCacheKey();
+                localStorage.removeItem(key);
+                localStorage.removeItem(key + ':ts');
+            } catch (e) { /* تجاهل فشل التخزين المحلي */ }
+            window.__salaryAdvancesCache = null;
+
+            // تفريغ نموذج السلفة بعد نجاح الإرسال أو التعديل لجميع أنواع الحسابات.
+            // لا يتم التفريغ عند فشل الحفظ، حتى لا يخسر المستخدم البيانات التي أدخلها.
+            if (form) {
+                form.reset();
+                form.classList.remove('was-validated');
+
+                // إعادة التاريخ إلى اليوم بعد reset لأن القيمة الافتراضية في HTML فارغة.
+                if (dateInput) {
+                    const now = new Date();
+                    dateInput.value = now.getFullYear() + '-' +
+                        String(now.getMonth() + 1).padStart(2, '0') + '-' +
+                        String(now.getDate()).padStart(2, '0');
+                }
+
+                // حساب الموظف العادي لا يختار موظفاً آخر؛ أعد تحديد حسابه بعد reset.
+                if (!isManagerOrAdmin() && employeeSelect) {
+                    const user = currentUser() || {};
+                    employeeSelect.value = String(user.id || user.username || '').trim();
+                }
+            }
             syncInstallmentsVisibility();
-            await loadHistory(true);
+            // لا نُبقي زر الحفظ معطلاً بانتظار إعادة تحميل سجل السلف؛ قد يستغرق
+            // تحديث الجدول وقتاً رغم أن الخادم أكد نجاح الكتابة بالفعل.
+            loadHistory(true).catch(err => console.warn('تعذر تحديث سجل السلف بعد الحفظ:', err));
         } catch (err) {
             notify(`خطأ أثناء الحفظ: ${err.message || err}`, true);
         } finally {
             salarySubmitInFlight = false;
-            if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> حفظ'; }
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = editingAdvanceId
+                    ? '<i class="fa-solid fa-floppy-disk me-1"></i> حفظ التعديل'
+                    : '<i class="fa-solid fa-paper-plane me-1"></i> حفظ';
+            }
         }
     }
 

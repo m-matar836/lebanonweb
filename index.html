@@ -1359,6 +1359,7 @@
                                         <select id="expStatusSelect" class="form-select" disabled>
                                             <option value="مسودة">مسودة</option>
                                             <option value="معتمدة">معتمدة</option>
+                                            <option value="مرفوضة">مرفوضة</option>
                                         </select>
                                         <!-- <div class="form-text" id="expStatusHint"></div> -->
                                     </div>
@@ -1387,7 +1388,7 @@
                 <!-- إدارة الأوراق (الأدمن) -->
                 <div class="card shadow-sm" id="expAdminCard" style="display:none;">
                     <div class="card-header bg-white">
-                        <h5 class="mb-0"><i class="fa-solid fa-layer-group me-1"></i> إدارة أوراق المصاريف</h5>
+                        <h5 class="mb-0"><i class="fa-solid fa-layer-group me-1"></i> إدارة أوراق المصاريف <small class="text-muted fw-normal">(المدير يرى فريقه فقط)</small></h5>
                     </div>
                     <div class="card-body">
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -1476,8 +1477,8 @@
                                 </div>
                                 <div class="mb-3 d-none" id="salInstallmentsWrap">
                                     <label class="form-label">عدد الدفعات</label>
-                                    <input type="number" id="salInstallments" class="form-control" min="1" max="6" step="1" placeholder="مثال: 4" inputmode="numeric">
-                                    <div class="form-text">للقرض فقط. من 1 إلى 6 دفعات. اتركه فارغاً إن كان يُسدّد دفعة واحدة.</div>
+                                    <input type="number" id="salInstallments" class="form-control" min="1" max="10" step="1" placeholder="مثال: 4" inputmode="numeric">
+                                    <div class="form-text">للقرض فقط. من 1 إلى 10 دفعات. اتركه فارغاً إن كان يُسدّد دفعة واحدة.</div>
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label">المبلغ ($)</label>
@@ -1509,6 +1510,8 @@
                                             <th>الدفعات</th>
                                             <th>ملاحظات</th>
                                             <th>بواسطة</th>
+                                            <th>الحالة</th>
+                                            <th>إجراءات</th>
                                         </tr>
                                     </thead>
                                     <tbody id="salHistoryBody"></tbody>

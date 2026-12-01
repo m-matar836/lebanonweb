@@ -20,7 +20,9 @@
 // v85: remove promoters from monthly-plan UI and sheet, preserving old assignments in archive.
 // v87: إصلاح قراءة صفوف الخطة الشهرية عند وجود سطر واحد فقط (lastRow-1 كان يسبب فشل استعادة خطة الشهر السابق). persist identical archive-link keys and format monthly-plan timestamps.
 // v90: صلاحيات مدير/موظف + planId رقمي + حذف sourceKey + استعادة بـ monthKey+coordinator.
-const CACHE_NAME = 'festival-app-v92-no-archive-no-detail-id';
+// v99: لا نخزّن أي API ترجع بيانات حسب هوية المستخدم داخل كاش مشترك؛ يمنع عرض
+//      سجل سلف/تقارير/دوام/مصاريف قديم أو تسريب بيانات بين الحسابات.
+const CACHE_NAME = 'festival-app-v101-salary-submit-toast-fix';
 const APP_SHELL = [
   './index.html',
   './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-salary.js','./manifest.json','./icons/icon.svg',
@@ -33,19 +35,38 @@ const APP_SHELL = [
   'https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.rtl.min.css',
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js'
 ];
-// Do not add getUserProductPrices here: its response is user-specific and must
-// never enter a Service Worker cache whose key intentionally strips the session token.
+// getUserProductPrices و getSalaryAdvances غير مخزنين عمداً: أسعار المستخدم
+// والسلف يجب أن تُقرأ من الخادم حتى لا تظهر نسخة قديمة بعد الحفظ.
+// بقية الـ APIs التي تعتمد على emp.id أو الدور أو الفريق تستخدم بصمة جلسة منفصلة
+// في USER_SCOPED_API_ACTIONS أدناه، ولا يُحفظ رمز الجلسة نفسه في Cache Storage.
 const CACHEABLE_API_ACTIONS = new Set([
-  'getInitialData','getReports','getReportsPage','getReportById','findProductByBarcode','getCompetitorProducts',
+  'getInitialData','getMonthlyPlan','getReports','getReportsPage','getReportById','findProductByBarcode','getCompetitorProducts',
   'getUserFestivalMovements','getTeamOptions','getAttendance','getStatusOptions',
   'getExpensesOptions','getExpensesByDate','getExpensesList'
 ]);
+// هذه الاستجابات تختلف حسب المستخدم/الدور. نربط كاشها ببصمة SHA-256 لرمز
+// الجلسة بدلاً من حفظ الرمز نفسه أو مشاركة الاستجابة بين جميع الحسابات.
+const USER_SCOPED_API_ACTIONS = new Set([
+  'getMonthlyPlan','getReports','getReportsPage','getReportById',
+  'getUserFestivalMovements','getTeamOptions','getAttendance',
+  'getExpensesByDate','getExpensesList'
+]);
 
-// V67: مفتاح الكاش يستبعد باراميترات الجلسة (token، _ ، _tt) حتى لا يُخزَّن الـ token
-// في IndexedDB ولا تتكاثر نسخ الكاش لكل جلسة دخول.
-function apiCacheKeyUrl(url) {
+
+// مفتاح الكاش يستبعد token وعدادات منع التخزين؛ للبيانات الشخصية يضيف بصمة
+// SHA-256 للجلسة حتى تبقى الاستجابات معزولة من دون حفظ رمز الدخول نفسه.
+async function apiCacheKeyUrl(url) {
   const u = new URL(url);
+  const action = u.searchParams.get('action') || '';
+  const token = u.searchParams.get('token') || '';
   ['token','_','_tt'].forEach(p => u.searchParams.delete(p));
+  if (USER_SCOPED_API_ACTIONS.has(action)) {
+    // إذا لم تتوفر بصمة تشفير آمنة أو لم توجد جلسة، لا نخزّن الاستجابة إطلاقاً.
+    if (!token || !self.crypto || !self.crypto.subtle) return null;
+    const digest = await self.crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const sessionHash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    u.searchParams.set('__session', sessionHash);
+  }
   return u.toString();
 }
 
@@ -150,17 +171,20 @@ self.addEventListener('fetch', event => {
     if(url.searchParams.has('_refresh') || url.searchParams.get('forceRefresh') === '1') {
       event.respondWith((async()=>{
         const fresh = await fetch(request);
-        if(fresh && fresh.ok) { const cache=await caches.open(CACHE_NAME); await cache.put(new Request(apiCacheKeyUrl(request.url)), fresh.clone()); }
+        const keyUrl = await apiCacheKeyUrl(request.url);
+        if(fresh && fresh.ok && keyUrl) { const cache=await caches.open(CACHE_NAME); await cache.put(new Request(keyUrl), fresh.clone()); }
         return fresh;
       })());
       return;
     }
     event.respondWith((async()=>{
+      const keyUrl = await apiCacheKeyUrl(request.url);
+      if (!keyUrl) return fetch(request);
       const cache=await caches.open(CACHE_NAME);
-      const keyReq=new Request(apiCacheKeyUrl(request.url));
+      const keyReq=new Request(keyUrl);
       const cached=await cache.match(keyReq);
-      // API: stale-while-revalidate. The cache key strips session params, so a single
-      // cached copy is shared across the whole session lifetime.
+      // API: stale-while-revalidate. البيانات الشخصية تستخدم بصمة جلسة منفصلة،
+      // بينما تُخزَّن البيانات العامة بمفتاح مشترك.
       const refresh=(async()=>{
         try {
           const fresh=await fetch(request);
