@@ -963,6 +963,19 @@ expenses: Array.from(expensesTableBody.querySelectorAll('tr')).map(r => ({
         promotersSelectionModal.hide();
     });
 
+    const bindAutoSelectOnFocus = (inputEl) => {
+        if (!inputEl) return;
+        const selectAll = () => {
+            setTimeout(() => {
+                if (document.activeElement === inputEl && typeof inputEl.select === 'function') {
+                    inputEl.select();
+                }
+            }, 0);
+        };
+        inputEl.addEventListener('focus', selectAll);
+        inputEl.addEventListener('click', selectAll);
+    };
+
     const updateSaleTotals = () => {
         let grandTotal = 0, totalQuantity = 0;
         salesTableBody.querySelectorAll('tr').forEach(row => {
@@ -1375,12 +1388,17 @@ expenses: Array.from(expensesTableBody.querySelectorAll('tr')).map(r => ({
             saveFormState();
         });
 
-        row.querySelector('.sale-quantity').addEventListener('input', () => {
+        const saleQtyInput = row.querySelector('.sale-quantity');
+        const salePriceInput = row.querySelector('.sale-price');
+        bindAutoSelectOnFocus(salePriceInput);
+        bindAutoSelectOnFocus(saleQtyInput);
+
+        saleQtyInput.addEventListener('input', () => {
             updateSaleTotals();
             isFormDirty = true;
             saveFormState();
         });
-        row.querySelector('.sale-price').addEventListener('input', () => {
+        salePriceInput.addEventListener('input', () => {
             row.dataset.priceManuallyEdited = 'true';
             updateSaleTotals();
             isFormDirty = true;
@@ -1437,7 +1455,9 @@ if (expense.paymentMethod && methodSelect) methodSelect.value = expense.paymentM
 methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormState(); });
         if (expense.item) expenseSelect.val(expense.item).trigger('change');
         if (expense.quantity) row.querySelector('.expense-quantity').value = expense.quantity;
-        row.querySelector('.expense-quantity').addEventListener('input', () => { isFormDirty = true; saveFormState(); });
+        const expenseQtyInput = row.querySelector('.expense-quantity');
+        bindAutoSelectOnFocus(expenseQtyInput);
+        expenseQtyInput.addEventListener('input', () => { isFormDirty = true; saveFormState(); });
     };
 
     /**
@@ -1779,8 +1799,13 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
         const qty = sale.quantity !== undefined && sale.quantity !== '' ? sale.quantity : '';
         row.innerHTML = `<td><select class="form-select form-select-sm competitor-product" required><option value="" selected disabled>اختر...</option>${productOptions}</select></td><td><input type="number" class="form-control form-control-sm competitor-price" value="${price}" step="0.01" min="0" required></td><td><input type="number" class="form-control form-control-sm competitor-quantity" value="${qty}" min="1" required></td><td><input type="text" class="form-control form-control-sm competitor-row-total" value="0.00" readonly></td><td><button type="button" class="btn btn-sm btn-outline-danger remove-competitor-row-btn"><i class="fa-solid fa-trash-can"></i></button></td>`;
         row.querySelector('.remove-competitor-row-btn').addEventListener('click', () => { row.remove(); updateCompetitorSaleTotals(); isFormDirty=true; saveFormState(); });
-        row.querySelector('.competitor-price').addEventListener('input', () => { updateCompetitorSaleTotals(); isFormDirty=true; saveFormState(); });
-        row.querySelector('.competitor-quantity').addEventListener('input', () => { updateCompetitorSaleTotals(); isFormDirty=true; saveFormState(); });
+        const compPriceInput = row.querySelector('.competitor-price');
+        const compQtyInput = row.querySelector('.competitor-quantity');
+        bindAutoSelectOnFocus(compPriceInput);
+        bindAutoSelectOnFocus(compQtyInput);
+
+        compPriceInput.addEventListener('input', () => { updateCompetitorSaleTotals(); isFormDirty=true; saveFormState(); });
+        compQtyInput.addEventListener('input', () => { updateCompetitorSaleTotals(); isFormDirty=true; saveFormState(); });
         row.querySelector('.competitor-product').addEventListener('change', () => { isFormDirty=true; saveFormState(); });
         competitorSalesTableBody.appendChild(row);
         if (sale.product) $(row.querySelector('.competitor-product')).val(sale.product).trigger('change');
