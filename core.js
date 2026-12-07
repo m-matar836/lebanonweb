@@ -164,7 +164,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx9ptYXfomFDBA107PL7SVbDpZyrZ9uT-eMVAspltaXKXMxzi-LOzDf4CVrKkoFVcDT/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyE-8NzMSNixA96yeC6xEzGFjj4hdmyT6A2x68dETfAuELwM5BmCnfsBicUHixbkNn9/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1282,7 +1282,8 @@ const SPA_ROUTES = {
     'complaints-opinion': 'view-complaints-opinion',
     'complaints-bean': 'view-complaints-bean',
     'complaints-site': 'view-complaints-site',
-    'monthly-plan': 'view-monthly-plan'
+    'monthly-plan': 'view-monthly-plan',
+    'exec-report': 'view-exec-report'
 };
 const SPA_TITLES = {
     login: 'تسجيل الدخول - لوحة التحكم',
@@ -1298,7 +1299,8 @@ const SPA_TITLES = {
     'complaints-opinion': 'تبديل رأي - لوحة التحكم',
     'complaints-bean': 'ملاحظات البن - لوحة التحكم',
     'complaints-site': 'ملاحظات السيتي - لوحة التحكم',
-    'monthly-plan': 'الخطة الشهرية - لوحة التحكم'
+    'monthly-plan': 'الخطة الشهرية - لوحة التحكم',
+    'exec-report': 'مركز التقارير التنفيذية - لوحة التحكم'
 };
 const viewActivators = {};
 const viewMounted = {};
@@ -1425,8 +1427,8 @@ function activateRoute() {
     else if (user && isPromoterAccount(user) && route !== 'attendance' && route !== 'salary') { navigateTo('attendance'); return; }
     // V68: شاشة إدارة المستخدمين للإداري (admin) فقط.
     else if (user && String(user.role || '').trim().toLowerCase() !== 'admin' && route === 'users') { navigateHome(); return; }
-    // V69: التحليلات للمدير (manager) والإداري (admin) فقط — منع الدخول المباشر لغيرهم.
-    else if (user && route === 'dashboard') {
+    // V69: التحليلات والتقارير التنفيذية للمدير (manager) والإداري (admin) فقط.
+    else if (user && (route === 'dashboard' || route === 'exec-report')) {
         const role = String(user.role || '').trim().toLowerCase();
         if (role !== 'admin' && role !== 'manager') { navigateHome(); return; }
     }

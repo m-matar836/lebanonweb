@@ -115,6 +115,7 @@
                         <li class="nav-item"><a class="nav-link nav-link-salary" data-route="salary" href="#/salary"><i class="fa-solid fa-hand-holding-dollar me-1"></i>السلف المالية</a></li>                               
                         <!--<li class="nav-item"><a class="nav-link nav-link-complaints" data-route="complaints" href="#/complaints"><i class="fa-solid fa-comment-dots me-1"></i>شكاوي والملاحظات</a></li>-->
                         <li class="nav-item"><a class="nav-link nav-link-dashboard" data-route="dashboard" href="#/dashboard"><i class="fa-solid fa-chart-line me-1"></i>التحليلات</a></li>
+                        <li class="nav-item"><a class="nav-link nav-link-exec-report" data-route="exec-report" href="#/exec-report"><i class="fa-solid fa-file-powerpoint me-1"></i>التقارير التنفيذية</a></li>
 <li class="nav-item"><a class="nav-link nav-link-users" data-route="users" href="#/users" style="display:none;"><i class="fa-solid fa-users-gear me-1"></i>المستخدمون</a></li>
                     </ul>
                     <div class="d-flex align-items-center me-auto">
@@ -1677,6 +1678,145 @@
             </div>
         </div>
 
+            <!-- ==================== مركز التقارير التنفيذية (PowerPoint) ==================== -->
+            <section id="view-exec-report" class="d-none">
+                <div class="page-hero">
+                    <div class="page-hero-inner">
+                        <div class="page-hero-icon"><i class="fa-solid fa-file-powerpoint"></i></div>
+                        <div>
+                            <h1 class="page-hero-title">مركز التقارير التنفيذية</h1>
+                            <p class="page-hero-sub">توليد تقرير الأداء التشغيلي والميداني (يومي، أسبوعي، أو شهري) بصيغة PowerPoint بهوية وتصميم ملف HAMWI المعتمد.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="main-container" id="exec-report-container">
+                    <div class="card history-card mb-4">
+                        <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <h5 class="mb-0 text-dark"><i class="fa-solid fa-sliders me-2"></i>إعدادات التقرير التلقائي</h5>
+                            <div class="btn-group" role="group" aria-label="نوع الفترة">
+                                <button type="button" class="btn btn-sm btn-primary exec-period-btn active" data-period="daily">يومي</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary exec-period-btn" data-period="weekly">أسبوعي</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary exec-period-btn" data-period="monthly">شهري</button>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3 align-items-end">
+                                <div class="col-md-3" id="execDailyDateGroup">
+                                    <label class="form-label fw-bold">تاريخ اليوم</label>
+                                    <input type="date" id="execDailyDate" class="form-control">
+                                </div>
+                                <div class="col-md-3 d-none" id="execWeeklyStartGroup">
+                                    <label class="form-label fw-bold">بداية الأسبوع (7 أيام)</label>
+                                    <input type="date" id="execWeeklyStart" class="form-control">
+                                </div>
+                                <div class="col-md-3 d-none" id="execMonthlyGroup">
+                                    <label class="form-label fw-bold">الشهر</label>
+                                    <input type="month" id="execMonthlyInput" class="form-control">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">الحملة</label>
+                                    <select id="execCampaignFilter" class="form-select">
+                                        <option value="">كل الحملات</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">المحافظة</label>
+                                    <select id="execGovFilter" class="form-select">
+                                        <option value="">كل المحافظات</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">حالة الاعتماد</label>
+                                    <select id="execApprovalFilter" class="form-select">
+                                        <option value="all">جميع التقارير ضمن الفترة</option>
+                                        <option value="approved">التقارير المعتمدة فقط</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label fw-bold">معرّف قالب Google Slides (اختياري)</label>
+                                    <input type="text" id="execSlidesTemplateId" class="form-control" placeholder="يستخدم القالب المعتمد تلقائياً إذا تُرك فارغاً">
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap gap-2 mt-4">
+                                <button type="button" id="execPreviewBtn" class="btn btn-outline-dark">
+                                    <i class="fa-solid fa-eye me-1"></i> معاينة المؤشرات
+                                </button>
+                                <button type="button" id="execGeneratePptxBtn" class="btn btn-danger fw-bold">
+                                    <i class="fa-solid fa-file-powerpoint me-1"></i> إنشاء وتحميل PowerPoint (.pptx)
+                                </button>
+                                    <button type="button" id="execGenerateSlidesBtn" class="btn btn-outline-danger">
+                                        <i class="fa-brands fa-google-drive me-1"></i> إنشاء Google Slides
+                                    </button>
+                                <span id="execStatusMsg" class="align-self-center small text-muted ms-2"></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="execPreviewArea" class="row g-3 mb-4">
+                        <div class="col-6 col-md-3">
+                            <div class="card border-0 shadow-sm h-100">
+                                <div class="card-body text-center">
+                                    <div class="text-muted small">إجمالي نقاط الترويج</div>
+                                    <div class="fs-3 fw-bold text-danger mt-1" id="execKpiPoints">0</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="card border-0 shadow-sm h-100">
+                                <div class="card-body text-center">
+                                    <div class="text-muted small">محصلة البيع كاش</div>
+                                    <div class="fs-3 fw-bold text-dark mt-1" id="execKpiCash">0</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="card border-0 shadow-sm h-100">
+                                <div class="card-body text-center">
+                                    <div class="text-muted small">محصلة البيع (كغ)</div>
+                                    <div class="fs-3 fw-bold text-warning mt-1" id="execKpiWeight">0</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="card border-0 shadow-sm h-100">
+                                <div class="card-body text-center">
+                                    <div class="text-muted small">كاسات التذوق المصروفة</div>
+                                    <div class="fs-3 fw-bold text-success mt-1" id="execKpiTasting">0</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card history-card">
+                        <div class="card-header bg-white">
+                            <h6 class="mb-0 text-dark"><i class="fa-solid fa-list-check me-2"></i>ملخص النقاط والاستخلاصات للفترة المحددة</h6>
+                        </div>
+                        <div class="card-body">
+                            <ul id="execInsightsList" class="mb-3 small"></ul>
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover table-sm mb-0">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>النقطة / السوق</th>
+                                            <th>المحافظة</th>
+                                            <th>الحملة</th>
+                                            <th>المنسق</th>
+                                            <th>الوزن (كغ)</th>
+                                            <th>المبيعات النقدية</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="execPointsPreviewBody">
+                                        <tr><td colspan="6" class="text-center text-muted">اختر الفترة واضغط معاينة المؤشرات أو إنشاء PowerPoint.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
         </main>
     </div>
 
@@ -1700,6 +1840,7 @@
 <script src="page-dashboard.js" defer fetchpriority="low"></script>
 <script src="page-users.js" defer fetchpriority="low"></script>
 <script src="page-salary.js" defer fetchpriority="low"></script>
+<script src="page-exec-report.js" defer fetchpriority="low"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(console.warn));

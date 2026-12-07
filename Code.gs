@@ -520,6 +520,7 @@ function doGet(e) {
       case "getAttendance": response = getAttendance(emp.id, emp.systemRole, emp.name, e.parameter.targetUserId); break;
       case "getStatusOptions": response = getStatusOptions(); break;
       case "getDashboardData": response = getDashboardData(emp.id, emp.systemRole); break;
+      case "getExecutiveReportData": response = getExecutiveReportData(emp.id, emp.systemRole, emp.name, e.parameter); break;
       case "getPromoterGoals": response = getPromoterGoals(e.parameter.month, emp.id, emp.systemRole); break;
       case "getUsers": response = getUsersAdmin(emp); break;
       // V70.1: accepts the action name actually sent by page-users.js.
@@ -597,6 +598,10 @@ function doPost(e) {
 
         case "refreshCache":
           response = refreshCache();
+          break;
+
+        case "generateExecutiveGoogleSlides":
+          response = generateExecutiveGoogleSlides_(payload, emp);
           break;
 
         // إدارة محفّز المزامنة — للمدير فقط (الفحص داخل الدالة).
@@ -2396,6 +2401,175 @@ function getDashboardData(userId, userRole) {
     employees
   };
 }
+
+function generateExecutiveGoogleSlides_(payload, emp) {
+  payload = payload || {};
+  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'manager') {
+    throw new Error('توليد عرض Google Slides متاح فقط لحسابات admin و manager');
+  }
+
+  const templateId = String(
+    payload.templateId ||
+    PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_TEMPLATE_ID') ||
+    '1TdTo7XUHadcNFsFkoHLm5a_lIJonZZFeHagiW0kheSI'
+  ).trim();
+
+  if (!templateId) {
+    throw new Error('معرّف قالب Google Slides غير محدد');
+  }
+
+  const targetFolderId = String(
+    payload.targetFolderId ||
+    PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_FOLDER_ID') ||
+    ''
+  ).trim();
+
+  const d = payload.slideData || {};
+  const title = String(
+    d.presentationTitle ||
+    `تقرير الترويج - ${d.periodLabel || 'فترة محددة'}`
+  );
+
+  const templateFile = DriveApp.getFileById(templateId);
+  const copiedFile = targetFolderId
+    ? templateFile.makeCopy(title, DriveApp.getFolderById(targetFolderId))
+    : templateFile.makeCopy(title);
+
+  const presentationId = copiedFile.getId();
+  const deck = SlidesApp.openById(presentationId);
+  const slides = deck.getSlides();
+
+  function setShapeText(slideIdx, shapeIdx, newText) {
+    if (newText === undefined || newText === null) return;
+    const slide = slides[slideIdx];
+    if (!slide) return;
+    const shapes = slide.getShapes();
+    if (shapes[shapeIdx] && shapes[shapeIdx].getText) {
+      shapes[shapeIdx].getText().setText(String(newText));
+    }
+  }
+
+  function fillTableRows(slideIdx, tableIdx, rows) {
+    if (!Array.isArray(rows)) return;
+    const slide = slides[slideIdx];
+    if (!slide) return;
+    const tables = slide.getTables();
+    const table = tables[tableIdx || 0];
+    if (!table) return;
+
+    const totalRows = table.getNumRows();
+    const numCols = table.getNumColumns();
+
+    for (let r = 1; r < totalRows; r++) {
+      const dataRow = rows[r - 1];
+      for (let c = 0; c < numCols; c++) {
+        const val = dataRow && dataRow[c] !== undefined ? String(dataRow[c]) : '';
+        table.getCell(r, c).getText().setText(val);
+      }
+    }
+  }
+
+  // شريحة 1 (slideIndex: 0)
+  if (d.s1Title) setShapeText(0, 3, d.s1Title);
+  if (d.s1Subtitle) setShapeText(0, 4, d.s1Subtitle);
+
+  // شريحة 2 (slideIndex: 1) — المؤشرات الإجمالية
+  if (d.s2Title) setShapeText(1, 6, d.s2Title);
+  if (d.totalPoints !== undefined) setShapeText(1, 9, String(d.totalPoints));
+  if (d.totalSalesNum !== undefined) setShapeText(1, 11, String(d.totalSalesNum));
+  if (d.totalWeightNum !== undefined) setShapeText(1, 13, String(d.totalWeightNum));
+  if (d.tastingCupsNum !== undefined) setShapeText(1, 15, String(d.tastingCupsNum));
+  if (d.tastingExtra1 !== undefined) setShapeText(1, 17, String(d.tastingExtra1));
+  if (d.tastingExtra2 !== undefined) setShapeText(1, 18, String(d.tastingExtra2));
+
+  // شريحة 3 (slideIndex: 2) — التوزيع الجغرافي
+  if (d.s3TotalText) setShapeText(2, 6, d.s3TotalText);
+  if (Array.isArray(d.s3GovItems)) {
+    // كل عنصر: { nameShape, countShape, name, count }
+    d.s3GovItems.forEach(function(item) {
+      if (!item) return;
+      if (item.nameShape !== undefined && item.name !== undefined) setShapeText(2, item.nameShape, item.name);
+      if (item.countShape !== undefined && item.count !== undefined) setShapeText(2, item.countShape, String(item.count));
+    });
+  }
+
+  // شريحة 4 (slideIndex: 3) — تحليل الإيرادات النقدية
+  if (d.s4TotalText) setShapeText(3, 4, d.s4TotalText);
+  if (d.mallsSalesText) setShapeText(3, 8, d.mallsSalesText);
+  if (d.indirectSalesText) setShapeText(3, 10, d.indirectSalesText);
+  if (Array.isArray(d.s4CampaignAmounts)) {
+    // مصفوفة أزواج [shapeIndex, textValue]
+    d.s4CampaignAmounts.forEach(function(pair) {
+      if (Array.isArray(pair) && pair.length >= 2) setShapeText(3, pair[0], pair[1]);
+    });
+  }
+
+  // شريحة 5 (slideIndex: 4) — الأوزان المباعة والعينات المصروفة
+  if (d.s5TotalWeightText) setShapeText(4, 8, d.s5TotalWeightText);
+  if (d.s5WeightHeading) setShapeText(4, 11, d.s5WeightHeading);
+  if (Array.isArray(d.s5WeightItems)) {
+    d.s5WeightItems.forEach(function(pair) {
+      if (Array.isArray(pair) && pair.length >= 2) setShapeText(4, pair[0], pair[1]);
+    });
+  }
+
+  // شريحة 6 (slideIndex: 5) — جدول المولات (5 أعمدة)
+  if (d.s6CountText) setShapeText(5, 1, d.s6CountText);
+  if (Array.isArray(d.s6TableRows)) fillTableRows(5, 0, d.s6TableRows);
+
+  // شريحة 7 (slideIndex: 6) — جدول الترويج والبيع غير المباشر في المحافظات (7 أعمدة)
+  if (d.s7CountText) setShapeText(6, 3, d.s7CountText);
+  if (Array.isArray(d.s7TableRows)) fillTableRows(6, 0, d.s7TableRows);
+
+  // شريحة 8 (slideIndex: 7) — مؤشرات كفاءة التذوق والتحويل
+  if (d.s8CityRatio !== undefined) setShapeText(7, 11, String(d.s8CityRatio));
+  if (d.s8HamwiRatio !== undefined) setShapeText(7, 13, String(d.s8HamwiRatio));
+  if (d.s8CityCupsPerKg !== undefined) setShapeText(7, 15, String(d.s8CityCupsPerKg));
+  if (d.s8HamwiCupsPerKg !== undefined) setShapeText(7, 17, String(d.s8HamwiCupsPerKg));
+
+  // شريحة 9 (slideIndex: 8) — استخلاصات الأداء
+  if (d.summary1 !== undefined) setShapeText(8, 6, d.summary1);
+  if (d.summary2 !== undefined) setShapeText(8, 7, d.summary2);
+  if (d.summary3 !== undefined) setShapeText(8, 8, d.summary3);
+  if (d.summary4 !== undefined) setShapeText(8, 9, d.summary4);
+
+  // شريحة 10 (slideIndex: 9) — الختامية (تبقى ثابتة افتراضياً إلا إذا أُرسل نص مخصص)
+  if (d.s10Subtitle !== undefined) setShapeText(9, 2, d.s10Subtitle);
+
+  deck.saveAndClose();
+
+  return {
+    status: 'success',
+    presentationId: presentationId,
+    presentationUrl: copiedFile.getUrl(),
+    title: copiedFile.getName()
+  };
+}
+
+function getExecutiveReportData(userId, userRole, userName, params) {
+  params = params || {};
+  const role = String(userRole || '').trim().toLowerCase();
+  const uid = String(userId || '').trim();
+  const all = getReports(uid, role, userName || '', 'all');
+  const reports = Array.isArray(all) ? all : [];
+
+  let productsMeta = {};
+  try {
+    const db = getInitialData(false);
+    if (db && db.products) productsMeta = db.products;
+  } catch (e) {}
+
+  return {
+    status: 'success',
+    periodType: String(params.periodType || 'daily'),
+    startDate: String(params.startDate || ''),
+    endDate: String(params.endDate || ''),
+    reports: reports,
+    productsMeta: productsMeta
+  };
+}
+
 
 // ===============================================================
 // V44: أرشفة التقارير القديمة يدوياً (تُستخدم عادة مرة شهرياً) — تنقل التقارير
