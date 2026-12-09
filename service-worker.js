@@ -22,10 +22,10 @@
 // v90: صلاحيات مدير/موظف + planId رقمي + حذف sourceKey + استعادة بـ monthKey+coordinator.
 // v99: لا نخزّن أي API ترجع بيانات حسب هوية المستخدم داخل كاش مشترك؛ يمنع عرض
 //      سجل سلف/تقارير/دوام/مصاريف قديم أو تسريب بيانات بين الحسابات.
-const CACHE_NAME = 'festival-app-v101-salary-submit-toast-fix';
+const CACHE_NAME = 'festival-app-v103-currency-reportsettings';
 const APP_SHELL = [
   './index.html',
-  './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-salary.js','./manifest.json','./icons/icon.svg',
+  './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-salary.js','./page-exec-report.js','./page-ads.js','./page-report-center.js','./manifest.json','./icons/icon.svg',
   'https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css',
   'https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/js/bootstrap.bundle.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.1.1/css/all.min.css',
@@ -42,14 +42,14 @@ const APP_SHELL = [
 const CACHEABLE_API_ACTIONS = new Set([
   'getInitialData','getMonthlyPlan','getReports','getReportsPage','getReportById','findProductByBarcode','getCompetitorProducts',
   'getUserFestivalMovements','getTeamOptions','getAttendance','getStatusOptions',
-  'getExpensesOptions','getExpensesByDate','getExpensesList'
+  'getExpensesOptions','getExpensesByDate','getExpensesList','getMarketingReportData','getAdsCenterData'
 ]);
 // هذه الاستجابات تختلف حسب المستخدم/الدور. نربط كاشها ببصمة SHA-256 لرمز
 // الجلسة بدلاً من حفظ الرمز نفسه أو مشاركة الاستجابة بين جميع الحسابات.
 const USER_SCOPED_API_ACTIONS = new Set([
   'getMonthlyPlan','getReports','getReportsPage','getReportById',
   'getUserFestivalMovements','getTeamOptions','getAttendance',
-  'getExpensesByDate','getExpensesList'
+  'getExpensesByDate','getExpensesList','getMarketingReportData','getAdsCenterData'
 ]);
 
 
@@ -59,7 +59,7 @@ async function apiCacheKeyUrl(url) {
   const u = new URL(url);
   const action = u.searchParams.get('action') || '';
   const token = u.searchParams.get('token') || '';
-  ['token','_','_tt'].forEach(p => u.searchParams.delete(p));
+  ['token','_','_tt','_refresh'].forEach(p => u.searchParams.delete(p));
   if (USER_SCOPED_API_ACTIONS.has(action)) {
     // إذا لم تتوفر بصمة تشفير آمنة أو لم توجد جلسة، لا نخزّن الاستجابة إطلاقاً.
     if (!token || !self.crypto || !self.crypto.subtle) return null;

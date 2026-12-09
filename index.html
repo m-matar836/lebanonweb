@@ -116,6 +116,8 @@
                         <!--<li class="nav-item"><a class="nav-link nav-link-complaints" data-route="complaints" href="#/complaints"><i class="fa-solid fa-comment-dots me-1"></i>شكاوي والملاحظات</a></li>-->
                         <li class="nav-item"><a class="nav-link nav-link-dashboard" data-route="dashboard" href="#/dashboard"><i class="fa-solid fa-chart-line me-1"></i>التحليلات</a></li>
                         <li class="nav-item"><a class="nav-link nav-link-exec-report" data-route="exec-report" href="#/exec-report"><i class="fa-solid fa-file-powerpoint me-1"></i>التقارير التنفيذية</a></li>
+                        <li class="nav-item"><a class="nav-link nav-link-ads" data-route="ads" href="#/ads"><i class="fa-solid fa-bullhorn me-1"></i>الإعلانات</a></li>
+                        <li class="nav-item"><a class="nav-link nav-link-report-center" data-route="report-center" href="#/report-center" style="display:none;"><i class="fa-solid fa-chart-pie me-1"></i>مركز التقارير التحليلية</a></li>
 <li class="nav-item"><a class="nav-link nav-link-users" data-route="users" href="#/users" style="display:none;"><i class="fa-solid fa-users-gear me-1"></i>المستخدمون</a></li>
                     </ul>
                     <div class="d-flex align-items-center me-auto">
@@ -1331,8 +1333,8 @@
                                     <tbody id="exp-items-body"></tbody>
                                     <tfoot class="table-light fw-bold">
                                         <tr>
-                                            <td class="text-end" colspan="4">الإجمالي:</td>
-                                            <td id="expGrandTotal">0.00</td>
+                                            <td class="text-end" colspan="4" id="expGrandTotalLabel">الإجمالي (<span data-currency-symbol>$</span>):</td>
+                                            <td id="expGrandTotal">0 <span data-currency-symbol>$</span></td>
                                             <td></td>
                                         </tr>
                                     </tfoot>
@@ -1482,7 +1484,7 @@
                                     <div class="form-text">للقرض فقط. من 1 إلى 10 دفعات. اتركه فارغاً إن كان يُسدّد دفعة واحدة.</div>
                                 </div>
                                 <div class="mb-3">
-                                    <label class="form-label">المبلغ ($)</label>
+                                    <label class="form-label" id="salAmountLabel">المبلغ (<span data-currency-symbol>$</span>)</label>
                                     <input type="number" id="salAmount" class="form-control" min="0" step="1" placeholder="0" required>
                                 </div>
                                 <div class="mb-3">
@@ -1575,6 +1577,218 @@
                 </div>
             </div>
         </section>
+<!-- ============ مركز إدارة الإعلانات ============ -->
+        <section id="view-ads" class="d-none">
+            <div class="page-hero">
+                <div class="page-hero-inner">
+                    <div class="page-hero-icon"><i class="fa-solid fa-bullhorn"></i></div>
+                    <div>
+                        <h1 class="page-hero-title">طلب تنفيذ إعلان</h1>
+                        <p class="page-hero-sub">COM-TM-AD-F0201 — تسجيل طلبات تنفيذ الإعلانات الميدانية والداخلية والخارجية ومتابعتها.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="main-container">
+                <div class="card shadow-sm mb-4">
+                    <div class="card-header fw-bold"><i class="fa-solid fa-rectangle-ad me-2"></i>نموذج طلب تنفيذ إعلان (COM-TM-AD-F0201)</div>
+                    <div class="card-body">
+                        <form id="adsRecordForm" class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">تاريخ الطلب *</label>
+                                <input id="adsRequestDate" type="date" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">البلد *</label>
+                                <select id="adsCountry" class="form-select" disabled required>
+                                    <option value="">جاري التحميل من إعدادات التقارير...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">المحافظة *</label>
+                                <select id="adsGovernorate" class="form-select" required>
+                                    <option value="">اختر المحافظة...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">المنطقة *</label>
+                                <select id="adsRegion" class="form-select" required>
+                                    <option value="">اختر المنطقة...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">اسم المركز *</label>
+                                <select id="adsCenterName" class="form-select" required>
+                                    <option value="">اختر اسم المركز...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">تصنيف المركز *</label>
+                                <select id="adsCenterType" class="form-select" required>
+                                    <option value="">اختر التصنيف...</option>
+                                    <option value="جملة">جملة</option>
+                                    <option value="مفرق">مفرق</option>
+                                    <option value="كبار عملاء">كبار عملاء</option>
+                                    <option value="خدمات غذائية">خدمات غذائية</option>
+                                    <option value="سيارة الوكيل">سيارة الوكيل</option>
+                                    <option value="سيارة بن الحموي">سيارة بن الحموي</option>
+                                    <option value="اعلان طرقي">اعلان طرقي</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">عنوان تفصيلي *</label>
+                                <input id="adsDetailedAddress" type="text" class="form-control" required placeholder="العنوان التفصيلي للموقع">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">وصف المشروع *</label>
+                                <select id="adsProjectDesc" class="form-select" required>
+                                    <option value="">جاري التحميل...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">نوع الاعلان *</label>
+                                <select id="adsAdType" class="form-select" required>
+                                    <option value="">جاري التحميل...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">توضع الاعلان *</label>
+                                <select id="adsPlacement" class="form-select" required>
+                                    <option value="">جاري التحميل...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">حالة الاعلان *</label>
+                                <select id="adsStatusType" class="form-select" required>
+                                    <option value="">جاري التحميل...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">صور الموقع *</label>
+                                <input id="adsRecordImage" type="file" accept="image/*" multiple class="form-control">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">الشركة المنفذة *</label>
+                                <input id="adsVendorCompany" type="text" class="form-control" required placeholder="اسم الشركة المنفذة">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">طريقة الدفع *</label>
+                                <select id="adsPaymentMethod" class="form-select" required>
+                                    <option value="">جاري التحميل...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4" id="adsPaymentOtherWrap" style="display:none;">
+                                <label class="form-label fw-bold">طريقة دفع أخرى</label>
+                                <input id="adsPaymentOther" type="text" class="form-control" placeholder="حدد طريقة الدفع">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">عدد ايام التنفيذ *</label>
+                                <input id="adsExecutionDays" type="number" min="1" step="1" class="form-control" required placeholder="1">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">المادة *</label>
+                                <input id="adsMaterial" type="text" class="form-control" required placeholder="مثلاً (فينيل - فليكس - uv ....... الخ)">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">الابعاد (قياس الاعلان) *</label>
+                                <input id="adsDimensions" type="text" class="form-control" required placeholder="مثال: أرمة جانبية عرض 1.25م والارتفاع 1.5م">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">المساحة الاعلانية *</label>
+                                <input id="adsAreaSqm" type="number" min="0" step="0.01" class="form-control" required placeholder="مثلاً: 6">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">سعر المتر</label>
+                                <input id="adsMeterPrice" type="number" min="0" step="0.01" class="form-control" placeholder="0.00">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">العدد *</label>
+                                <input id="adsQuantity" type="number" min="1" step="1" value="1" class="form-control" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">السعر الافرادي *</label>
+                                <input id="adsUnitPrice" type="number" min="0" step="0.01" class="form-control" required placeholder="0.00">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">الكلفة الكلية *</label>
+                                <input id="adsTotalCost" type="number" min="0" step="0.01" class="form-control" required placeholder="0.00">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">العملة *</label>
+                                <select id="adsCurrency" class="form-select" required>
+                                    <option value="دولار أمريكي" selected>دولار أمريكي</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">اجور النقل (بحال يوجد اجور نقل) اختياري</label>
+                                <input id="adsTransportCost" type="number" min="0" step="0.01" class="form-control" placeholder="0.00">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">الملاحظات</label>
+                                <input id="adsNotes" type="text" class="form-control" placeholder="ملاحظات إضافية">
+                            </div>
+                            <div class="col-12 d-grid">
+                                <button class="btn btn-success" type="submit"><i class="fa-solid fa-plus me-1"></i>حفظ طلب تنفيذ الإعلان</button>
+                            </div>
+                        </form>
+                        <div id="adsRecordStatus" class="small mt-2" aria-live="polite"></div>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm">
+                    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <strong>سجل طلبات تنفيذ الإعلانات</strong>
+                        <button id="adsRefreshBtn" type="button" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-rotate me-1"></i>تحديث</button>
+                    </div>
+                    <div class="card-body">
+                        <div id="adsKpiRow" class="row g-2 mb-3"></div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>تاريخ الطلب</th>
+                                        <th>البلد</th>
+                                        <th>المحافظة / المنطقة</th>
+                                        <th>اسم المركز</th>
+                                        <th>تصنيف المركز</th>
+                                        <th>وصف المشروع</th>
+                                        <th>نوع الاعلان</th>
+                                        <th>توضع / حالة</th>
+                                        <th>العدد</th>
+                                        <th>الكلفة الكلية</th>
+                                        <th>العملة</th>
+                                        <th>الصور</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adsTableBody">
+                                    <tr><td colspan="12" class="text-center text-muted">لم يتم تحميل السجلات بعد.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div id="adsListStatus" class="small text-muted"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ مركز التقارير التنفيذية ============ -->
+        <section id="view-report-center" class="d-none">
+            <div class="page-hero"><div class="page-hero-inner"><div class="page-hero-icon"><i class="fa-solid fa-file-powerpoint"></i></div><div><h1 class="page-hero-title">مركز التقارير التنفيذية</h1><p class="page-hero-sub">إنشاء تقارير يومية وأسبوعية وشهرية وسنوية من بيانات HAMWI تلقائيًا.</p></div></div></div>
+            <div class="container-fluid py-3">
+                <div class="card shadow-sm mb-3"><div class="card-body"><div class="row g-3 align-items-end">
+                    <div class="col-md-3"><label class="form-label">نوع التقرير</label><select id="mrcPeriod" class="form-select"><option value="daily">يومي</option><option value="weekly">أسبوعي</option><option value="monthly">شهري</option><option value="yearly">سنوي</option></select></div>
+                    <div class="col-md-3"><label class="form-label">التاريخ المرجعي</label><input id="mrcAnchorDate" type="date" class="form-control"></div>
+                    <div class="col-md-3"><label class="form-label">العملة</label><input class="form-control" value="USD — الدولار الأمريكي" readonly></div>
+                    <div class="col-md-3 d-grid"><button id="mrcLoadBtn" class="btn btn-outline-primary"><i class="fa-solid fa-chart-column me-1"></i>عرض المحصلات</button></div>
+                </div><div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-3"><div id="mrcRangeLabel" class="small text-muted">اختر الفترة لعرض البيانات.</div><button id="mrcGenerateBtn" class="btn btn-success" disabled><i class="fa-solid fa-file-powerpoint me-1"></i>إنشاء PowerPoint</button></div><div id="mrcStatus" class="small mt-2" aria-live="polite"></div></div></div>
+                <div id="mrcPreview" class="d-none">
+                    <div id="mrcKpis" class="row g-3 mb-3"></div>
+                    <div class="card shadow-sm mb-3"><div class="card-header fw-bold">مقارنة الفترة السابقة</div><div class="card-body"><div id="mrcComparisons" class="row g-2"></div></div></div>
+                    <div class="row g-3"><div class="col-lg-4"><div class="card shadow-sm h-100"><div class="card-header fw-bold">المحصلات حسب المحافظة</div><div class="card-body" id="mrcGovernorates"></div></div></div><div class="col-lg-4"><div class="card shadow-sm h-100"><div class="card-header fw-bold">تصنيف المواقع</div><div class="card-body" id="mrcSiteTypes"></div></div></div><div class="col-lg-4"><div class="card shadow-sm h-100"><div class="card-header fw-bold">المحصلات حسب المنتج</div><div class="card-body" id="mrcProducts"></div></div></div><div class="col-12"><div class="card shadow-sm"><div class="card-header fw-bold">محصلات الإعلانات</div><div class="card-body" id="mrcAds"></div></div></div><div class="col-12"><div class="card shadow-sm"><div class="card-header fw-bold">تنبيهات جودة البيانات</div><div class="card-body" id="mrcQuality"></div></div></div></div>
+                </div>
+            </div>
+        </section>
+
+
 <!-- ============ الشكاوي والملاحظات ============ -->
         <section id="view-complaints" class="d-none">
             <div class="page-hero">
@@ -1696,10 +1910,10 @@
                             <h5 class="mb-0 text-dark"><i class="fa-solid fa-sliders me-2"></i>إعدادات التقرير التلقائي</h5>
                             <div class="btn-group" role="group" aria-label="نوع الفترة">
                                 <div>
-                                <button type="button" class="btn btn-sm btn-primary exec-period-btn active" data-period="daily">يومي</button>
+                                <button type="button" class="btn btn-sm btn-primary exec-period-btn active" data-period="daily" >يومي</button>
                                 <button type="button" class="btn btn-sm btn-outline-primary exec-period-btn" data-period="weekly">أسبوعي</button>
                                 <button type="button" class="btn btn-sm btn-outline-primary exec-period-btn" data-period="monthly">شهري</button>
-                                </div>
+                            </div>
                             </div>
                         </div>
                         <div class="card-body">
@@ -1745,6 +1959,9 @@
                                 <button type="button" id="execPreviewBtn" class="btn btn-outline-dark">
                                     <i class="fa-solid fa-eye me-1"></i> معاينة المؤشرات
                                 </button>
+                                <button type="button" id="execGeneratePptxBtn" class="btn btn-danger fw-bold">
+                                    <i class="fa-solid fa-file-powerpoint me-1"></i> إنشاء وتحميل PowerPoint (.pptx)
+                                </button>
                                     <button type="button" id="execGenerateSlidesBtn" class="btn btn-outline-danger">
                                         <i class="fa-brands fa-google-drive me-1"></i> إنشاء Google Slides
                                     </button>
@@ -1753,6 +1970,7 @@
                         </div>
                     </div>
 
+                    <div id="execCurrencyWarning" class="alert alert-warning small d-none" role="alert"></div>
                     <div id="execPreviewArea" class="row g-3 mb-4">
                         <div class="col-6 col-md-3">
                             <div class="card border-0 shadow-sm h-100">
@@ -1765,7 +1983,7 @@
                         <div class="col-6 col-md-3">
                             <div class="card border-0 shadow-sm h-100">
                                 <div class="card-body text-center">
-                                    <div class="text-muted small">محصلة البيع كاش</div>
+                                    <div class="text-muted small" id="execKpiCashLabel">محصلة البيع كاش (<span data-currency-symbol>$</span>)</div>
                                     <div class="fs-3 fw-bold text-dark mt-1" id="execKpiCash">0</div>
                                 </div>
                             </div>
@@ -1793,7 +2011,7 @@
                             <h6 class="mb-0 text-dark"><i class="fa-solid fa-list-check me-2"></i>ملخص النقاط والاستخلاصات للفترة المحددة</h6>
                         </div>
                         <div class="card-body">
-                            <ul id="execInsightsList" class="mb-3 small"></ul>
+                            &nbsp;&nbsp;<ul id="execInsightsList" class="mb-3 small"></ul>
                             <div class="table-responsive">
                                 <table class="table table-bordered table-hover table-sm mb-0">
                                     <thead class="table-light">
@@ -1840,6 +2058,8 @@
 <script src="page-users.js" defer fetchpriority="low"></script>
 <script src="page-salary.js" defer fetchpriority="low"></script>
 <script src="page-exec-report.js" defer fetchpriority="low"></script>
+<script src="page-ads.js" defer fetchpriority="low"></script>
+<script src="page-report-center.js" defer fetchpriority="low"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(console.warn));

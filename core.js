@@ -164,7 +164,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwU2DcUutd0yj3pt3JdApADhQYHw7Eco9mrZlOlYm3wjtooHOsCL3S1_oF1A97hU7E1/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxsPI7OygWTKCYJbeWL9xRrlVmddtb9_r6sV4Mx88nrBcFU6NKlnJ2QBv9XUqn9_Ms/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1283,7 +1283,9 @@ const SPA_ROUTES = {
     'complaints-bean': 'view-complaints-bean',
     'complaints-site': 'view-complaints-site',
     'monthly-plan': 'view-monthly-plan',
-    'exec-report': 'view-exec-report'
+    'exec-report': 'view-exec-report',
+    ads: 'view-ads',
+    'report-center': 'view-report-center'
 };
 const SPA_TITLES = {
     login: 'تسجيل الدخول - لوحة التحكم',
@@ -1300,7 +1302,9 @@ const SPA_TITLES = {
     'complaints-bean': 'ملاحظات البن - لوحة التحكم',
     'complaints-site': 'ملاحظات السيتي - لوحة التحكم',
     'monthly-plan': 'الخطة الشهرية - لوحة التحكم',
-    'exec-report': 'مركز التقارير التنفيذية - لوحة التحكم'
+    'exec-report': 'التقرير التشغيلي - HAMWI',
+    ads: 'إدارة الإعلانات - HAMWI',
+    'report-center': 'مركز التقارير التحليلية - HAMWI'
 };
 const viewActivators = {};
 const viewMounted = {};
@@ -1412,6 +1416,10 @@ function bindShellUserControls() {
     document.querySelectorAll('.nav-link-reports, .nav-link-expenses, .nav-link-history, .nav-link-movement, .nav-link-complaints').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = isPromoter ? 'none' : ''; });
     // V68: إدارة المستخدمين للإداري (admin) فقط — تُشغَّل بعد القاعدة أعلاه حتى لا يُعاد إظهارها لغير الإداري.
     document.querySelectorAll('.nav-link-users').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = role === 'admin' ? '' : 'none'; });
+    // مراكز الإعلانات والتقارير التنفيذية متاحة للإدارة والمدير فقط.
+    const canUseMarketing = role === 'admin' || role === 'manager';
+    document.querySelectorAll('.nav-link-exec-report, .nav-link-report-center').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = canUseMarketing ? '' : 'none'; });
+    document.querySelectorAll('.nav-link-ads').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = user ? '' : 'none'; });
     shellControlsBound = true;
 }
 
@@ -1427,8 +1435,8 @@ function activateRoute() {
     else if (user && isPromoterAccount(user) && route !== 'attendance' && route !== 'salary') { navigateTo('attendance'); return; }
     // V68: شاشة إدارة المستخدمين للإداري (admin) فقط.
     else if (user && String(user.role || '').trim().toLowerCase() !== 'admin' && route === 'users') { navigateHome(); return; }
-    // V69: التحليلات والتقارير التنفيذية للمدير (manager) والإداري (admin) فقط.
-    else if (user && (route === 'dashboard' || route === 'exec-report')) {
+    // التحليلات والتقارير التنفيذية والإعلانات للإدارة والمدير فقط.
+    else if (user && (route === 'dashboard' || route === 'exec-report' || route === 'ads' || route === 'report-center')) {
         const role = String(user.role || '').trim().toLowerCase();
         if (role !== 'admin' && role !== 'manager') { navigateHome(); return; }
     }
@@ -1522,6 +1530,7 @@ async function getDbData() {
         // استخدم الكاش مباشرة إذا كان Offline، حتى لو انتهت مدته.
         if (!navigator.onLine || (cacheTimestamp && ageMinutes < CACHE_DURATION_MINUTES)) {
             memoryDbCache = JSON.parse(cachedDB);
+            try { if (typeof setAppCurrencyFromSettings === 'function') setAppCurrencyFromSettings(memoryDbCache); } catch (e) {}
             return memoryDbCache;
         }
         // الكاش قديم: نعرضه فوراً ولا نعلّق الشاشة، ونحدّثه بالخلفية (stale-while-revalidate).
@@ -1532,6 +1541,7 @@ async function getDbData() {
                 memoryDbCache = fresh;
                 localStorage.setItem(DB_KEY, JSON.stringify(fresh));
                 localStorage.setItem(TS_KEY, String(Date.now()));
+                try { if (typeof setAppCurrencyFromSettings === 'function') setAppCurrencyFromSettings(fresh); } catch (e) {}
                 window.dispatchEvent(new CustomEvent('dbCacheRefreshed', { detail: fresh }));
             }).catch(err => console.warn('تحديث خلفي لبيانات الأساسيات فشل (يستمر بالكاش):', err))
               .finally(() => { dbBgRefreshInProgress = false; });
@@ -1546,6 +1556,7 @@ async function getDbData() {
         memoryDbCache = dbData;
         localStorage.setItem(DB_KEY, JSON.stringify(dbData));
         localStorage.setItem(TS_KEY, Date.now());
+        try { if (typeof setAppCurrencyFromSettings === 'function') setAppCurrencyFromSettings(dbData); } catch (e) {}
         return dbData;
     } catch (error) {
         if (cachedDB) {
@@ -1782,6 +1793,13 @@ async function refreshAppCache({ silent = false, refreshReports = true } = {}) {
         window.dispatchEvent(new CustomEvent('movementCacheInvalidated'));
         window.dispatchEvent(new CustomEvent('attendanceCacheInvalidated'));
         // حدث موحّد: كل الشاشات المفتوحة تعيد تحميل بياناتها بعد انتهاء التحديث.
+        try {
+            if (typeof setAppCurrencyFromSettings === 'function') {
+                const db = (typeof getAppDB === 'function') ? getAppDB() : (window.appData || null);
+                if (db) setAppCurrencyFromSettings(db);
+                else if (typeof refreshCurrencyFromReportSettings === 'function') refreshCurrencyFromReportSettings();
+            }
+        } catch (eCur) {}
         window.dispatchEvent(new CustomEvent('appDataRefreshed'));
         if (refreshReports) {
             // Both of these are about notifications a product price cannot produce.
@@ -2027,3 +2045,191 @@ if (typeof registerView === 'function') {
         registerView(card.route, handleComplaintsDestination(card));
     });
 }
+
+// قراءة العملة من ReportSettings وتحويل USD -> $ و SYP -> ل.س تلقائياً مع تحديث فوري للصفحات
+function normalizeCurrencySymbol(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '$';
+  const up = s.toUpperCase().replace(/\s+/g, ' ').trim();
+
+  const exactMap = {
+    // عملات رئيسية وعربية وإقليمية وعالمية
+    'USD': '$', 'US$': '$', '$': '$', 'دولار': '$', 'دولار أمريكي': '$', 'دولار امريكي': '$', 'الدولار الأمريكي': '$', 'الدولار الامريكي': '$',
+    'SYP': 'ل.س', 'LS': 'ل.س', 'SP': 'ل.س', 'ل.س': 'ل.س', 'ليرة': 'ل.س', 'ليرة سورية': 'ل.س', 'الليرة السورية': 'ل.س',
+    'LBP': 'ل.ل', 'LL': 'ل.ل', 'ل.ل': 'ل.ل', 'ليرة لبنانية': 'ل.ل', 'الليرة اللبنانية': 'ل.ل',
+    'EUR': '€', '€': '€', 'يورو': '€', 'اليورو': '€',
+    'GBP': '£', '£': '£', 'جنيه إسترليني': '£', 'جنيه استرليني': '£', 'باوند': '£',
+    'SAR': 'ر.س', 'SR': 'ر.س', 'ر.س': 'ر.س', 'ريال سعودي': 'ر.س', 'الريال السعودي': 'ر.س',
+    'AED': 'د.إ', 'DH': 'د.إ', 'DHS': 'د.إ', 'د.إ': 'د.إ', 'درهم إماراتي': 'د.إ', 'درهم اماراتي': 'د.إ',
+    'IQD': 'د.ع', 'د.ع': 'د.ع', 'دينار عراقي': 'د.ع', 'الدينار العراقي': 'د.ع',
+    'JOD': 'د.أ', 'JD': 'د.أ', 'د.أ': 'د.أ', 'دينار أردني': 'د.أ', 'دينار اردني': 'د.أ',
+    'TRY': '₺', 'TL': '₺', '₺': '₺', 'ليرة تركية': '₺', 'الليرة التركية': '₺',
+    'EGP': 'ج.م', 'LE': 'ج.م', 'ج.م': 'ج.م', 'جنيه مصري': 'ج.م', 'الجنيه المصري': 'ج.م',
+    'KWD': 'د.ك', 'د.ك': 'د.ك', 'دينار كويتي': 'د.ك',
+    'QAR': 'ر.ق', 'ر.ق': 'ر.ق', 'ريال قطري': 'ر.ق',
+    'BHD': 'د.ب', 'د.ب': 'د.ب', 'دينار بحريني': 'د.ب',
+    'OMR': 'ر.ع', 'ر.ع': 'ر.ع', 'ريال عماني': 'ر.ع',
+    'MAD': 'د.م.', 'د.م.': 'د.م.', 'درهم مغربي': 'د.م.',
+    'TND': 'د.ت', 'د.ت': 'د.ت', 'دينار تونسي': 'د.ت',
+    'DZD': 'د.ج', 'د.ج': 'د.ج', 'دينار جزائري': 'د.ج',
+    'LYD': 'د.ل', 'د.ل': 'د.ل', 'دينار ليبي': 'د.ل',
+    'SDG': 'ج.س', 'ج.س': 'ج.س', 'جنيه سوداني': 'ج.س',
+    'YER': 'ر.ي', 'ر.ي': 'ر.ي', 'ريال يمني': 'ر.ي',
+    'JPY': '¥', '¥': '¥', 'ين ياباني': '¥',
+    'CNY': '¥', 'RMB': '¥', 'يوان صيني': '¥',
+    'CHF': 'CHF', 'فرنك سويسري': 'CHF',
+    'CAD': 'C$', 'C$': 'C$', 'دولار كندي': 'C$',
+    'AUD': 'A$', 'A$': 'A$', 'دولار أسترالي': 'A$', 'دولار استرالي': 'A$',
+    'INR': '₹', '₹': '₹', 'روبية هندية': '₹',
+    'PKR': '₨', 'روبية باكستانية': '₨',
+    'RUB': '₽', '₽': '₽', 'روبل روسي': '₽',
+    'BRL': 'R$', 'R$': 'R$', 'ريال برازيلي': 'R$',
+    'KRW': '₩', '₩': '₩', 'وون كوري': '₩',
+    'SEK': 'kr', 'NOK': 'kr', 'DKK': 'kr',
+    'PLN': 'zł', 'CZK': 'Kč', 'HUF': 'Ft',
+    'THB': '฿', '฿': '฿', 'بات تايلندي': '฿',
+    'MYR': 'RM', 'رينغيت ماليزي': 'RM',
+    'IDR': 'Rp', 'روبية إندونيسية': 'Rp',
+    'SGD': 'S$', 'دولار سنغافوري': 'S$',
+    'HKD': 'HK$', 'دولار هونغ كونغ': 'HK$',
+    'ZAR': 'R', 'راند جنوب أفريقي': 'R',
+    'NGN': '₦', '₦': '₦', 'نايرا نيجيري': '₦',
+    'ILS': '₪', '₪': '₪'
+  };
+
+  if (exactMap[s]) return exactMap[s];
+  if (exactMap[up]) return exactMap[up];
+  return s;
+}
+
+function extractCurrencyRaw(src) {
+  if (!src) return '';
+  if (typeof src === 'string') return src;
+  if (typeof src.currency === 'string' && src.currency.trim()) return src.currency.trim();
+  if (src.reportSettings && typeof src.reportSettings === 'object') {
+    if (src.reportSettings.currency) return String(src.reportSettings.currency).trim();
+  }
+  if (Array.isArray(src.reportSettings)) {
+    const row = src.reportSettings.find(r => String((r && (r.setting ?? r[0])) || '').trim().toLowerCase() === 'currency');
+    if (row) return String((row.value ?? row[1]) || '').trim();
+  }
+  return '';
+}
+
+function getAppCurrencySymbol(overrideOrData) {
+  const direct = extractCurrencyRaw(overrideOrData);
+  if (direct) return normalizeCurrencySymbol(direct);
+  try {
+    if (window.appData) {
+      const fromApp = extractCurrencyRaw(window.appData);
+      if (fromApp) return normalizeCurrencySymbol(fromApp);
+    }
+  } catch (e) {}
+  try {
+    const stored = localStorage.getItem('hamwi_report_currency') || sessionStorage.getItem('hamwi_report_currency') || '';
+    if (stored) return normalizeCurrencySymbol(stored);
+  } catch (e) {}
+  return '$';
+}
+
+function applyCurrencyToDom(symbol) {
+  const sym = normalizeCurrencySymbol(symbol || getAppCurrencySymbol());
+  try {
+    document.querySelectorAll('[data-currency-symbol]').forEach(el => {
+      el.textContent = sym;
+    });
+    // تسميات ثابتة شائعة عبر الصفحات
+    const labelMap = {
+      execKpiCashLabel: (s) => `محصلة البيع كاش (${s})`,
+      salAmountLabel: (s) => `المبلغ (${s})`,
+      expGrandTotalLabel: (s) => `الإجمالي (${s}):`
+    };
+    Object.keys(labelMap).forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      // إن وُجدت عناصر data-currency-symbol داخلها نحدّثها فقط دون مسح الهيكل
+      const spans = el.querySelectorAll('[data-currency-symbol]');
+      if (spans.length) {
+        spans.forEach(sp => { sp.textContent = sym; });
+      } else {
+        el.textContent = labelMap[id](sym);
+      }
+    });
+    // أي عنصر يحمل data-currency-label="prefix|suffix"
+    document.querySelectorAll('[data-currency-label]').forEach(el => {
+      const raw = String(el.getAttribute('data-currency-label') || '');
+      const parts = raw.split('|');
+      const prefix = parts[0] || '';
+      const suffix = parts[1] || '';
+      el.textContent = `${prefix}${sym}${suffix}`;
+    });
+  } catch (e) {}
+  return sym;
+}
+
+function setAppCurrencyFromSettings(source) {
+  const raw = extractCurrencyRaw(source);
+  if (!raw) return applyCurrencyToDom();
+  const sym = normalizeCurrencySymbol(raw);
+  let prev = '';
+  try {
+    prev = localStorage.getItem('hamwi_report_currency') || '';
+    localStorage.setItem('hamwi_report_currency', sym);
+    sessionStorage.setItem('hamwi_report_currency', sym);
+  } catch (e) {}
+  applyCurrencyToDom(sym);
+  if (prev !== sym) {
+    try {
+      window.dispatchEvent(new CustomEvent('hamwiCurrencyChanged', { detail: { symbol: sym, raw: raw } }));
+    } catch (e) {}
+  }
+  return sym;
+}
+
+function formatMoneyWithCurrency(amount, optsOrSource) {
+  const n = Number(amount) || 0;
+  const minFrac = (optsOrSource && typeof optsOrSource === 'object' && typeof optsOrSource.minFrac === 'number') ? optsOrSource.minFrac : 0;
+  const maxFrac = (optsOrSource && typeof optsOrSource === 'object' && typeof optsOrSource.maxFrac === 'number') ? optsOrSource.maxFrac : 2;
+  const sym = getAppCurrencySymbol(optsOrSource);
+  const formatted = n.toLocaleString('en-US', { minimumFractionDigits: minFrac, maximumFractionDigits: maxFrac });
+  return `${formatted} ${sym}`;
+}
+
+window.normalizeCurrencySymbol = normalizeCurrencySymbol;
+window.getAppCurrencySymbol = getAppCurrencySymbol;
+window.setAppCurrencyFromSettings = setAppCurrencyFromSettings;
+window.applyCurrencyToDom = applyCurrencyToDom;
+window.formatMoneyWithCurrency = formatMoneyWithCurrency;
+
+// مراقبة تغير القيمة في ReportSettings عند إعادة التحميل أو العودة للصفحة
+async function refreshCurrencyFromReportSettings() {
+  try {
+    if (typeof apiGet === 'function') {
+      const res = await apiGet('getInitialData', { forceRefresh: '1' });
+      if (res && res.currency) {
+        return setAppCurrencyFromSettings(res);
+      }
+    }
+  } catch (e) {}
+  return applyCurrencyToDom();
+}
+window.refreshCurrencyFromReportSettings = refreshCurrencyFromReportSettings;
+
+// طبّق العملة المحفوظة فوراً، ثم حدّث من الخادم عند توفر الجلسة
+(function bootCurrencyFromReportSettings() {
+  try { applyCurrencyToDom(); } catch (e) {}
+  const run = () => {
+    try {
+      if (typeof getStoredUser === 'function' && getStoredUser() && typeof refreshCurrencyFromReportSettings === 'function') {
+        refreshCurrencyFromReportSettings();
+      }
+    } catch (e) {}
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(run, 400));
+  } else {
+    setTimeout(run, 400);
+  }
+  window.addEventListener('spaViewRevisited', () => { try { applyCurrencyToDom(); } catch (e) {} });
+})();
+

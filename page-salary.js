@@ -58,7 +58,7 @@ async function handleSalaryPage() {
     };
 
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-    const money = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    const money = (n) => (typeof formatMoneyWithCurrency === 'function') ? formatMoneyWithCurrency(n, { minFrac: 0, maxFrac: 2 }) : ((Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ' + ((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol() : '$'));
 
     const currentUser = () => {
         try {
@@ -493,3 +493,16 @@ function renderTotals(advances) {
 }
 
 if (typeof registerView === 'function') registerView('salary', handleSalaryPage);
+
+
+window.addEventListener('hamwiCurrencyChanged', function(ev) {
+  try {
+    if (typeof applyCurrencyToDom === 'function') applyCurrencyToDom(ev && ev.detail && ev.detail.symbol);
+    if (typeof loadSalaryAdvances === 'function') loadSalaryAdvances();
+  } catch (e) {}
+});
+window.addEventListener('spaViewRevisited', function(ev) {
+  if (ev && ev.detail && ev.detail.route === 'salary' && typeof refreshCurrencyFromReportSettings === 'function') {
+    refreshCurrencyFromReportSettings();
+  }
+});

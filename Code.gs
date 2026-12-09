@@ -91,7 +91,7 @@ function clearInitialDataCache_() {
 // Same trap, second payload. `allReports` grows with every report ever filed,
 // and its write was also wrapped in `catch(e){}`. Past ~100 KB the history page
 // stopped caching and re-read every linked sheet on every visit.
-const REPORTS_CACHE_KEY = 'allReports_v3_user_history';
+const REPORTS_CACHE_KEY = 'allReports_v4_currency_support';
 const REPORTS_PAGE_DEFAULT_SIZE_ = 20;
 const REPORTS_PAGE_MAX_SIZE_ = 50;
 
@@ -121,6 +121,10 @@ const SHEET_SCOPE_MAP = {
   Locations: 'master',
   ExpenseItems: 'master',
   Reports: 'reports',
+  AdsCampaigns: 'reports',
+  Ads: 'reports',
+  ReportSettings: 'master',
+  AdTypes: 'master',
   sales: 'reports',
   salesOfCompetitor: 'reports',
   expenses: 'reports',
@@ -167,7 +171,7 @@ function bumpDataVersion_(scope) {
 // يملك جلسة، وإلا كان دخوله التالي يقرأ بيانات قديمة. لا يُعيد سوى رقم.
 function getDataVersion() {
   const v = getDataVersion_();
-  return { status: 'success', version: v.version, scope: v.scope };
+  return { status: 'success', currency: reportCurrency, version: v.version, scope: v.scope };
 }
 
 function invalidateCachesForScope_(scope) {
@@ -521,6 +525,8 @@ function doGet(e) {
       case "getStatusOptions": response = getStatusOptions(); break;
       case "getDashboardData": response = getDashboardData(emp.id, emp.systemRole); break;
       case "getExecutiveReportData": response = getExecutiveReportData(emp.id, emp.systemRole, emp.name, e.parameter); break;
+      case "getMarketingReportData": response = getMarketingReportData_({dateFrom:e.parameter.dateFrom, dateTo:e.parameter.dateTo, periodType:e.parameter.periodType}, emp); break;
+      case "getAdsCenterData": response = getAdsCenterData_(emp); break;
       case "getPromoterGoals": response = getPromoterGoals(e.parameter.month, emp.id, emp.systemRole); break;
       case "getUsers": response = getUsersAdmin(emp); break;
       // V70.1: accepts the action name actually sent by page-users.js.
@@ -598,10 +604,6 @@ function doPost(e) {
 
         case "refreshCache":
           response = refreshCache();
-          break;
-
-        case "generateExecutiveGoogleSlides":
-          response = generateExecutiveGoogleSlides_(payload, emp);
           break;
 
         // إدارة محفّز المزامنة — للمدير فقط (الفحص داخل الدالة).
@@ -716,6 +718,23 @@ function doPost(e) {
           break;
         case "rejectExpenses":
           response = rejectExpenses(payload, emp);
+          break;
+
+        case "saveAdsCampaign":
+          response = saveAdsCampaign_(payload, emp);
+          break;
+        case "saveAd":
+          response = saveAd_(payload, emp);
+          break;
+        case "archiveAdsRecord":
+          response = archiveAdsRecord_(payload, emp);
+          break;
+        case "generateExecutiveGoogleSlides":
+          response = generateExecutiveGoogleSlides_(payload, emp);
+          break;
+
+        case "generateMarketingPptx":
+          response = generateMarketingPptx_(payload, emp);
           break;
 
         case "saveSalaryAdvance":
@@ -1421,7 +1440,7 @@ function getInitialData(forceRefresh) {
 
   // Read only the sheets required by the application instead of scanning every
   // spreadsheet tab on each cache rebuild. This is noticeably faster on large files.
-  const requiredSheetNames = ["Locations","Products","ProductsOfCompetitor","Employees","ExpenseItems"];
+  const requiredSheetNames = ["Locations","Products","ProductsOfCompetitor","Employees","ExpenseItems","ReportSettings"];
   const sheetData = {};
   requiredSheetNames.forEach(sheetName => {
     const sheet = aSheet.getSheetByName(sheetName);
@@ -1431,6 +1450,7 @@ function getInitialData(forceRefresh) {
   });
 
   const locations = (sheetData.Locations || [[]]).slice(1).map(row => ({gov:row[0], region:row[1], market:row[2]}));
+  const reportCurrency = getReportSettingsCurrency_();
   // V42: صفحة Employees الموحّدة الأعمدة: A=id، B=name، C=username، D=password،
   // E=role (admin/manager/user)، F=jobPosition (المنصب الوظيفي)، G=mgr.
   // "role" على الواجهة = المنصب الوظيفي (مسؤول جرد/منسق نقطة/مروج) كما كانت سابقاً.
@@ -1469,7 +1489,7 @@ function getInitialData(forceRefresh) {
     expenseItems[campaign].push(item);
   });
 
-  const initialData = {locations, products, competitorProducts: buildCompetitorProductsFromRows(sheetData.ProductsOfCompetitor || []), employees, expenseItems};
+  const initialData = {locations, products, competitorProducts: buildCompetitorProductsFromRows(sheetData.ProductsOfCompetitor || []), employees, expenseItems, currency: reportCurrency, reportSettings: { currency: reportCurrency }};
   try {
     cachePutChunked_(cacheKey, JSON.stringify(initialData), CACHE_EXPIRATION_SECONDS);
   } catch (e) {
@@ -1528,10 +1548,10 @@ function findProductByBarcode(barcode, campaign) {
 
 function clearReportDetails(reportId) {
   const sheetsToProcess = [
-    {sheet:salesSheet, columns:4},
-    {sheet:salesOfCompetitorSheet, columns:4},
-    {sheet:expensesSheet, columns:3},
-    {sheet:promotersSheet, columns:3}
+    {sheet:salesSheet, columns:Math.max(4, salesSheet ? salesSheet.getLastColumn() : 4)},
+    {sheet:salesOfCompetitorSheet, columns:Math.max(4, salesOfCompetitorSheet ? salesOfCompetitorSheet.getLastColumn() : 4)},
+    {sheet:expensesSheet, columns:Math.max(3, expensesSheet ? expensesSheet.getLastColumn() : 3)},
+    {sheet:promotersSheet, columns:Math.max(3, promotersSheet ? promotersSheet.getLastColumn() : 3)}
   ];
   sheetsToProcess.forEach(obj => {
     if (!obj.sheet || obj.sheet.getLastRow() < 2) return;
@@ -1544,15 +1564,64 @@ function clearReportDetails(reportId) {
   });
 }
 
+function marketingGetSetting_(key, fallback) {
+  const sheet = aSheet.getSheetByName(HAMWI_REPORT_SETTINGS_SHEET_);
+  if (!sheet || sheet.getLastRow() < 2) return fallback;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(2, sheet.getLastColumn())).getValues();
+  const target = String(key || '').trim();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === target) {
+      const value = String(rows[i][1] || '').trim();
+      return value || fallback;
+    }
+  }
+  return fallback;
+}
+
+function reportProductCurrencyMap_(sheetName) {
+  const sheet = aSheet.getSheetByName(sheetName);
+  const map = {};
+  if (!sheet || sheet.getLastRow() < 2) return map;
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(h => String(h || '').trim());
+  const productCol = headers.indexOf('product');
+  const currencyCol = headers.indexOf('currency');
+  if (productCol < 0 || currencyCol < 0) return map;
+  for (let i = 1; i < values.length; i++) {
+    const name = String(values[i][productCol] || '').trim();
+    if (name) map[name] = String(values[i][currencyCol] || 'UNVERIFIED').trim().toUpperCase();
+  }
+  return map;
+}
 function addReportDetails(reportData) {
   const reportId = String(reportData.id);
   if (reportData.sales && reportData.sales.length) {
-    const salesRows = reportData.sales.map(s => [reportId,s.product,Number(s.price)||0,Number(s.quantity)||0]);
-    salesSheet.getRange(salesSheet.getLastRow()+1,1,salesRows.length,4).setValues(salesRows);
+    const headers = salesSheet.getRange(1,1,1,salesSheet.getLastColumn()).getValues()[0].map(String);
+    const newSaleCurrency = marketingGetSetting_('currency', 'USD').toUpperCase();
+    const salesRows = reportData.sales.map(s => headers.map(h => {
+      if (h === 'reportId') return reportId;
+      if (h === 'product') return s.product || '';
+      if (h === 'price') return Number(s.price)||0;
+      if (h === 'quantity') return Number(s.quantity)||0;
+      if (h === 'paymentMethod') return 'cash';
+      if (h === 'currency') return newSaleCurrency;
+      return '';
+    }));
+    salesSheet.getRange(salesSheet.getLastRow()+1,1,salesRows.length,headers.length).setValues(salesRows);
   }
   if (reportData.salesOfCompetitor && reportData.salesOfCompetitor.length && salesOfCompetitorSheet) {
-    const rows = reportData.salesOfCompetitor.map(s => [reportId,s.product,Number(s.price)||0,Number(s.quantity)||0]);
-    salesOfCompetitorSheet.getRange(salesOfCompetitorSheet.getLastRow()+1,1,rows.length,4).setValues(rows);
+    const headers = salesOfCompetitorSheet.getRange(1,1,1,salesOfCompetitorSheet.getLastColumn()).getValues()[0].map(String);
+    const newSaleCurrency = marketingGetSetting_('currency', 'USD').toUpperCase();
+    const rows = reportData.salesOfCompetitor.map(s => headers.map(h => {
+      if (h === 'reportId') return reportId;
+      if (h === 'product') return s.product || '';
+      if (h === 'price') return Number(s.price)||0;
+      if (h === 'quantity') return Number(s.quantity)||0;
+      if (h === 'paymentMethod') return 'cash';
+      if (h === 'currency') return newSaleCurrency;
+      return '';
+    }));
+    salesOfCompetitorSheet.getRange(salesOfCompetitorSheet.getLastRow()+1,1,rows.length,headers.length).setValues(rows);
   }
 if (reportData.expenses && reportData.expenses.length) {
     const expCols = Math.max(expensesSheet.getLastColumn(), 4);
@@ -1984,6 +2053,8 @@ const REPORT_SERVER_OWNED_COLUMNS = [
 ];
 function handleReportSubmission(reportData, authenticatedUserId) {
   reportData = reportData || {};
+  ensureMarketingSchema_();
+  if (!String(reportData.country || '').trim()) reportData.country = inferMarketingCountry_(reportData.governorate) || 'Lebanon';
   const submissionToken = String(reportData.submissionToken || '').trim();
   const scriptCache = CacheService.getScriptCache();
   const lock = LockService.getScriptLock();
@@ -2104,6 +2175,10 @@ function normalizeReportDateTimeFields(reportObj) {
     if (Object.prototype.toString.call(value) === '[object Date]' && !isNaN(value.getTime())) {
       return Utilities.formatDate(value, timezone, 'yyyy-MM-dd');
     }
+    if (typeof value === 'number' && value >= 20000 && value <= 100000) {
+      const serialDate = new Date(Date.UTC(1899, 11, 30) + Math.round(value) * 86400000);
+      if (!isNaN(serialDate.getTime())) return Utilities.formatDate(serialDate, timezone, 'yyyy-MM-dd');
+    }
     const text = String(value).trim();
     if (!text) return '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
@@ -2184,12 +2259,36 @@ function getReports(userId, userRole, userName, targetUserId) {
     reportsMap.set(String(reportObj.id),reportObj);
   });
   if (salesData.length) {
-    salesData.shift();
-    salesData.forEach(([id,product,price,quantity]) => { const report=reportsMap.get(String(id)); if(report) report.sales.push({product,price,quantity}); });
+    const salesHeaders = (salesData.shift() || []).map(h => String(h || '').trim());
+    const ix = name => salesHeaders.indexOf(name);
+    salesData.forEach(row => {
+      const id = row[ix('reportId') >= 0 ? ix('reportId') : 0];
+      const report = reportsMap.get(String(id));
+      if (!report) return;
+      report.sales.push({
+        product: row[ix('product') >= 0 ? ix('product') : 1],
+        price: row[ix('price') >= 0 ? ix('price') : 2],
+        quantity: row[ix('quantity') >= 0 ? ix('quantity') : 3],
+        paymentMethod: row[ix('paymentMethod') >= 0 ? ix('paymentMethod') : -1] || 'cash',
+        currency: row[ix('currency') >= 0 ? ix('currency') : -1] || 'UNVERIFIED'
+      });
+    });
   }
   if (competitorSalesData.length) {
-    competitorSalesData.shift();
-    competitorSalesData.forEach(([id,product,price,quantity]) => { const report=reportsMap.get(String(id)); if(report) report.salesOfCompetitor.push({product,price,quantity}); });
+    const competitorHeaders = (competitorSalesData.shift() || []).map(h => String(h || '').trim());
+    const ix = name => competitorHeaders.indexOf(name);
+    competitorSalesData.forEach(row => {
+      const id = row[ix('reportId') >= 0 ? ix('reportId') : 0];
+      const report = reportsMap.get(String(id));
+      if (!report) return;
+      report.salesOfCompetitor.push({
+        product: row[ix('product') >= 0 ? ix('product') : 1],
+        price: row[ix('price') >= 0 ? ix('price') : 2],
+        quantity: row[ix('quantity') >= 0 ? ix('quantity') : 3],
+        paymentMethod: row[ix('paymentMethod') >= 0 ? ix('paymentMethod') : -1] || 'cash',
+        currency: row[ix('currency') >= 0 ? ix('currency') : -1] || 'UNVERIFIED'
+      });
+    });
   }
 if (expensesData.length) {
     expensesData.shift();
@@ -2401,175 +2500,6 @@ function getDashboardData(userId, userRole) {
     employees
   };
 }
-
-function generateExecutiveGoogleSlides_(payload, emp) {
-  payload = payload || {};
-  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
-  if (role !== 'admin' && role !== 'manager') {
-    throw new Error('توليد عرض Google Slides متاح فقط لحسابات admin و manager');
-  }
-
-  const templateId = String(
-    payload.templateId ||
-    PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_TEMPLATE_ID') ||
-    '1TdTo7XUHadcNFsFkoHLm5a_lIJonZZFeHagiW0kheSI'
-  ).trim();
-
-  if (!templateId) {
-    throw new Error('معرّف قالب Google Slides غير محدد');
-  }
-
-  const targetFolderId = String(
-    payload.targetFolderId ||
-    PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_FOLDER_ID') ||
-    ''
-  ).trim();
-
-  const d = payload.slideData || {};
-  const title = String(
-    d.presentationTitle ||
-    `تقرير الترويج - ${d.periodLabel || 'فترة محددة'}`
-  );
-
-  const templateFile = DriveApp.getFileById(templateId);
-  const copiedFile = targetFolderId
-    ? templateFile.makeCopy(title, DriveApp.getFolderById(targetFolderId))
-    : templateFile.makeCopy(title);
-
-  const presentationId = copiedFile.getId();
-  const deck = SlidesApp.openById(presentationId);
-  const slides = deck.getSlides();
-
-  function setShapeText(slideIdx, shapeIdx, newText) {
-    if (newText === undefined || newText === null) return;
-    const slide = slides[slideIdx];
-    if (!slide) return;
-    const shapes = slide.getShapes();
-    if (shapes[shapeIdx] && shapes[shapeIdx].getText) {
-      shapes[shapeIdx].getText().setText(String(newText));
-    }
-  }
-
-  function fillTableRows(slideIdx, tableIdx, rows) {
-    if (!Array.isArray(rows)) return;
-    const slide = slides[slideIdx];
-    if (!slide) return;
-    const tables = slide.getTables();
-    const table = tables[tableIdx || 0];
-    if (!table) return;
-
-    const totalRows = table.getNumRows();
-    const numCols = table.getNumColumns();
-
-    for (let r = 1; r < totalRows; r++) {
-      const dataRow = rows[r - 1];
-      for (let c = 0; c < numCols; c++) {
-        const val = dataRow && dataRow[c] !== undefined ? String(dataRow[c]) : '';
-        table.getCell(r, c).getText().setText(val);
-      }
-    }
-  }
-
-  // شريحة 1 (slideIndex: 0)
-  if (d.s1Title) setShapeText(0, 3, d.s1Title);
-  if (d.s1Subtitle) setShapeText(0, 4, d.s1Subtitle);
-
-  // شريحة 2 (slideIndex: 1) — المؤشرات الإجمالية
-  if (d.s2Title) setShapeText(1, 6, d.s2Title);
-  if (d.totalPoints !== undefined) setShapeText(1, 9, String(d.totalPoints));
-  if (d.totalSalesNum !== undefined) setShapeText(1, 11, String(d.totalSalesNum));
-  if (d.totalWeightNum !== undefined) setShapeText(1, 13, String(d.totalWeightNum));
-  if (d.tastingCupsNum !== undefined) setShapeText(1, 15, String(d.tastingCupsNum));
-  if (d.tastingExtra1 !== undefined) setShapeText(1, 17, String(d.tastingExtra1));
-  if (d.tastingExtra2 !== undefined) setShapeText(1, 18, String(d.tastingExtra2));
-
-  // شريحة 3 (slideIndex: 2) — التوزيع الجغرافي
-  if (d.s3TotalText) setShapeText(2, 6, d.s3TotalText);
-  if (Array.isArray(d.s3GovItems)) {
-    // كل عنصر: { nameShape, countShape, name, count }
-    d.s3GovItems.forEach(function(item) {
-      if (!item) return;
-      if (item.nameShape !== undefined && item.name !== undefined) setShapeText(2, item.nameShape, item.name);
-      if (item.countShape !== undefined && item.count !== undefined) setShapeText(2, item.countShape, String(item.count));
-    });
-  }
-
-  // شريحة 4 (slideIndex: 3) — تحليل الإيرادات النقدية
-  if (d.s4TotalText) setShapeText(3, 4, d.s4TotalText);
-  if (d.mallsSalesText) setShapeText(3, 8, d.mallsSalesText);
-  if (d.indirectSalesText) setShapeText(3, 10, d.indirectSalesText);
-  if (Array.isArray(d.s4CampaignAmounts)) {
-    // مصفوفة أزواج [shapeIndex, textValue]
-    d.s4CampaignAmounts.forEach(function(pair) {
-      if (Array.isArray(pair) && pair.length >= 2) setShapeText(3, pair[0], pair[1]);
-    });
-  }
-
-  // شريحة 5 (slideIndex: 4) — الأوزان المباعة والعينات المصروفة
-  if (d.s5TotalWeightText) setShapeText(4, 8, d.s5TotalWeightText);
-  if (d.s5WeightHeading) setShapeText(4, 11, d.s5WeightHeading);
-  if (Array.isArray(d.s5WeightItems)) {
-    d.s5WeightItems.forEach(function(pair) {
-      if (Array.isArray(pair) && pair.length >= 2) setShapeText(4, pair[0], pair[1]);
-    });
-  }
-
-  // شريحة 6 (slideIndex: 5) — جدول المولات (5 أعمدة)
-  if (d.s6CountText) setShapeText(5, 1, d.s6CountText);
-  if (Array.isArray(d.s6TableRows)) fillTableRows(5, 0, d.s6TableRows);
-
-  // شريحة 7 (slideIndex: 6) — جدول الترويج والبيع غير المباشر في المحافظات (7 أعمدة)
-  if (d.s7CountText) setShapeText(6, 3, d.s7CountText);
-  if (Array.isArray(d.s7TableRows)) fillTableRows(6, 0, d.s7TableRows);
-
-  // شريحة 8 (slideIndex: 7) — مؤشرات كفاءة التذوق والتحويل
-  if (d.s8CityRatio !== undefined) setShapeText(7, 11, String(d.s8CityRatio));
-  if (d.s8HamwiRatio !== undefined) setShapeText(7, 13, String(d.s8HamwiRatio));
-  if (d.s8CityCupsPerKg !== undefined) setShapeText(7, 15, String(d.s8CityCupsPerKg));
-  if (d.s8HamwiCupsPerKg !== undefined) setShapeText(7, 17, String(d.s8HamwiCupsPerKg));
-
-  // شريحة 9 (slideIndex: 8) — استخلاصات الأداء
-  if (d.summary1 !== undefined) setShapeText(8, 6, d.summary1);
-  if (d.summary2 !== undefined) setShapeText(8, 7, d.summary2);
-  if (d.summary3 !== undefined) setShapeText(8, 8, d.summary3);
-  if (d.summary4 !== undefined) setShapeText(8, 9, d.summary4);
-
-  // شريحة 10 (slideIndex: 9) — الختامية (تبقى ثابتة افتراضياً إلا إذا أُرسل نص مخصص)
-  if (d.s10Subtitle !== undefined) setShapeText(9, 2, d.s10Subtitle);
-
-  deck.saveAndClose();
-
-  return {
-    status: 'success',
-    presentationId: presentationId,
-    presentationUrl: copiedFile.getUrl(),
-    title: copiedFile.getName()
-  };
-}
-
-function getExecutiveReportData(userId, userRole, userName, params) {
-  params = params || {};
-  const role = String(userRole || '').trim().toLowerCase();
-  const uid = String(userId || '').trim();
-  const all = getReports(uid, role, userName || '', 'all');
-  const reports = Array.isArray(all) ? all : [];
-
-  let productsMeta = {};
-  try {
-    const db = getInitialData(false);
-    if (db && db.products) productsMeta = db.products;
-  } catch (e) {}
-
-  return {
-    status: 'success',
-    periodType: String(params.periodType || 'daily'),
-    startDate: String(params.startDate || ''),
-    endDate: String(params.endDate || ''),
-    reports: reports,
-    productsMeta: productsMeta
-  };
-}
-
 
 // ===============================================================
 // V44: أرشفة التقارير القديمة يدوياً (تُستخدم عادة مرة شهرياً) — تنقل التقارير
@@ -3598,7 +3528,7 @@ const EXPENSES_STATUS_REJECTED = 'مرفوضة';
 const EXPENSES_ROW_HEADERS = ['المادة', 'البيان', 'الكمية', 'السعر'];
 const EXPENSES_INDEX_HEADERS = [
   'التاريخ', 'المحافظة', 'رقم النموذج', 'كود النموذج', 'عدد البنود', 'الإجمالي',
-  'الحالة', 'أدخلها', 'آخر تعديل', 'آخر معدِّل', 'سبب الرفض', 'معتمد/رافض'
+  'الحالة', 'أدخلها', 'آخر تعديل', 'آخر معدِّل', 'سبب الرفض', 'معتمد/رافض', 'currency'
 ];
 const EXPENSES_DEFAULT_CATEGORIES = [
   'مستلزمات', 'غسيل سيارة', 'مصفاة', 'طعام', 'مواصلات', 'نقل', 'أخرى'
@@ -3613,8 +3543,15 @@ function expensesDateKey_(value) {
     return y + '-' + m + '-' + d;
   }
   if (typeof value === 'number' && isFinite(value)) {
-    const parsed = new Date(Math.round(value));
-    if (!isNaN(parsed.getTime())) return expensesDateKey_(parsed);
+    // Google Sheets / Excel date serial (days since 1899-12-30), not epoch milliseconds.
+    if (value >= 20000 && value <= 100000) {
+      const serialDate = new Date(Date.UTC(1899, 11, 30) + Math.round(value) * 86400000);
+      if (!isNaN(serialDate.getTime())) return expensesDateKey_(serialDate);
+    }
+    if (value > 100000000000) {
+      const parsed = new Date(value);
+      if (!isNaN(parsed.getTime())) return expensesDateKey_(parsed);
+    }
   }
   const raw = String(value == null ? '' : value).trim();
   if (!raw) return '';
@@ -3645,21 +3582,30 @@ function expensesFormNumber_(dateKey) {
 
 function ensureExpensesIndexSheet_() {
   let sheet = aSheet.getSheetByName(EXPENSES_INDEX_SHEET_NAME);
-  if (!sheet) {
-    sheet = aSheet.insertSheet(EXPENSES_INDEX_SHEET_NAME);
+  if (!sheet) sheet = aSheet.insertSheet(EXPENSES_INDEX_SHEET_NAME);
+  if (sheet.getLastRow() < 1 || sheet.getLastColumn() < 1) {
     sheet.getRange(1, 1, 1, EXPENSES_INDEX_HEADERS.length).setValues([EXPENSES_INDEX_HEADERS]);
     sheet.setFrozenRows(1);
     return sheet;
   }
-  if (sheet.getLastRow() < 1) {
-    sheet.getRange(1, 1, 1, EXPENSES_INDEX_HEADERS.length).setValues([EXPENSES_INDEX_HEADERS]);
-    return sheet;
-  }
-  const existing = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), EXPENSES_INDEX_HEADERS.length)).getValues()[0]
+
+  // Add missing headers at the end only. Older versions of this index may
+  // contain extra approval/sign-off columns (for example "الإدارة التجارية").
+  // Writing a missing header at the position from our default array could
+  // overwrite those live columns and their signatures.
+  const lastCol = sheet.getLastColumn();
+  const existingHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0]
     .map(h => normalizeHeaderName(h));
-  EXPENSES_INDEX_HEADERS.forEach((header, idx) => {
-    if (!existing.some(h => h === normalizeHeaderName(header))) sheet.getRange(1, idx + 1).setValue(header);
+  const existing = new Set(existingHeaders.filter(Boolean));
+  EXPENSES_INDEX_HEADERS.forEach(header => {
+    const normalized = normalizeHeaderName(header);
+    if (!existing.has(normalized)) {
+      const newCol = sheet.getLastColumn() + 1;
+      sheet.getRange(1, newCol).setValue(header);
+      existing.add(normalized);
+    }
   });
+  sheet.setFrozenRows(1);
   return sheet;
 }
 
@@ -3759,11 +3705,29 @@ function readExpensesIndexRow_(dateKey) {
   return meta;
 }
 
+// Build a row using the live sheet's actual headers, preserving columns this
+// module does not own (approval signatures, legacy commercial fields, etc.).
+function buildExpensesIndexRow_(headers, existingRow, payload) {
+  const row = Array.isArray(existingRow) ? existingRow.slice() : Array(headers.length).fill('');
+  while (row.length < headers.length) row.push('');
+  const map = {};
+  headers.forEach((header, index) => {
+    const key = normalizeHeaderName(header);
+    if (key) map[key] = index;
+  });
+  Object.keys(payload || {}).forEach(key => {
+    const col = map[normalizeHeaderName(key)];
+    if (col !== undefined) row[col] = payload[key] === undefined || payload[key] === null ? '' : payload[key];
+  });
+  return row;
+}
+
 // يكتب/يحدّث صف اليوم في ورقة الفهرس (يحتوي على التوقيعات الثلاثة).
 function writeExpensesIndex_(dateKey, patch) {
   const index = ensureExpensesIndexSheet_();
   const day = readExpensesDay_(dateKey);
   const nowIso = new Date().toISOString();
+  const priorMeta = readExpensesIndexRow_(dateKey) || {};
   const payload = Object.assign({
     'التاريخ': dateKey,
     'المحافظة': '',
@@ -3774,31 +3738,25 @@ function writeExpensesIndex_(dateKey, patch) {
     'الحالة': EXPENSES_STATUS_DRAFT,
     'أدخلها': '',
     'آخر تعديل': nowIso,
-    'آخر معدِّل': ''
+    'آخر معدِّل': '',
+    'currency': String(priorMeta.currency || 'USD')
   }, patch || {});
   if (day) {
     payload['عدد البنود'] = day.items.length;
     payload['الإجمالي'] = day.total;
   }
 
-  if (index.getLastRow() < 1) {
-    index.getRange(1, 1, 1, EXPENSES_INDEX_HEADERS.length).setValues([EXPENSES_INDEX_HEADERS]);
-  }
-  // نكتب بترتيب EXPENSES_INDEX_HEADERS الثابت، فالمواضع مطابقة للترتيب
-  // حتى لو أضاف الأدمن أعمدة إضافية يدوياً إلى تبويب الفهرس.
-  const rowValues = EXPENSES_INDEX_HEADERS.map(h => {
-    const v = payload[h];
-    return v === undefined || v === null ? '' : v;
-  });
-
+  const lastCol = index.getLastColumn();
+  const headers = index.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
   const firstCol = index.getRange(1, 1, index.getLastRow(), 1).getValues();
+  let targetRow = 0;
   for (let r = 1; r < firstCol.length; r++) {
-    if (expensesDateKey_(firstCol[r][0]) === dateKey) {
-      index.getRange(r + 1, 1, 1, rowValues.length).setValues([rowValues]);
-      return;
-    }
+    if (expensesDateKey_(firstCol[r][0]) === dateKey) { targetRow = r + 1; break; }
   }
-  index.appendRow(rowValues);
+  const existingRow = targetRow ? index.getRange(targetRow, 1, 1, lastCol).getValues()[0] : null;
+  const rowValues = buildExpensesIndexRow_(headers, existingRow, payload);
+  if (targetRow) index.getRange(targetRow, 1, 1, lastCol).setValues([rowValues]);
+  else index.appendRow(rowValues);
 }
 
 // يحذف صف اليوم من ورقة الفهرس (يُستدعى بعد حذف الورقة اليومية).
@@ -3991,7 +3949,7 @@ function assertCanAccessExpensesDay_(emp, dateKey) {
 }
 
 function getExpensesOptions() {
-  return { status: 'success', categories: getExpensesCategories_(), formCode: EXPENSES_FORM_CODE };
+  return { status: 'success', categories: getExpensesCategories_(), formCode: EXPENSES_FORM_CODE, currency: getReportSettingsCurrency_() };
 }
 
 // بنود يوم واحد (الفورم يملأ منها عند اختيار تاريخ ماضٍ).
@@ -4453,7 +4411,7 @@ function getSalaryAdvances(requester) {
   } else {
     advances = advances.filter(a => String(a.employeeId).trim() === requesterId);
   }
-  return { status: 'success', advances };
+  return { status: 'success', advances, currency: getReportSettingsCurrency_() };
 }
 
 function findSalaryAdvanceRow_(sheet, advanceId, rowIndexHint) {
@@ -5213,4 +5171,1080 @@ function saveMonthlyPlan_(payload, emp) {
     sheetName: MONTHLY_PLANS_SHEET_NAME,
     detailsSheetName: detailsSheet.getName()
   };
+}
+
+
+// ============================================================================
+// HAMWI Marketing Reporting + Ads Center — v104
+// Country: Lebanon | Reporting currency: USD | Cash sale assumption: cash
+// These additions are isolated from the existing report/salary/attendance flows.
+// ============================================================================
+const HAMWI_MARKETING_SCHEMA_VERSION_ = 'v105-ads-lookups-locations';
+const HAMWI_AD_CAMPAIGNS_SHEET_ = 'AdsCampaigns';
+const HAMWI_ADS_SHEET_ = 'Ads';
+const HAMWI_REPORT_SETTINGS_SHEET_ = 'ReportSettings';
+const HAMWI_LEBANON_GOVS_ = ['بيروت','جبل لبنان','الشمال','طرابلس','عكار','البقاع','بعلبك الهرمل','الجنوب','النبطية','القلمون'];
+const HAMWI_SYRIA_GOVS_ = ['دمشق','ريف دمشق','حمص','حماة','حماه','اللاذقية','طرطوس','حلب','إدلب','الرقة','دير الزور','الحسكة','السويداء','درعا','القنيطرة'];
+const HAMWI_AD_CAMPAIGN_HEADERS_ = ['campaignId','name','objective','product','channel','budgetUSD','startDate','endDate','notes','status','createdById','createdByName','createdAt','updatedAt'];
+const HAMWI_AD_HEADERS_ = ['adId','formCode','requestDate','country','governorate','region','centerName','centerType','detailedAddress','projectDesc','adType','placement','adStatusType','vendorCompany','paymentMethod','executionDays','material','dimensions','areaSqm','meterPrice','quantity','unitPrice','totalCost','currency','transportCost','imageUrl','imageUrlsJson','notes','status','createdById','createdByName','createdAt','updatedAt'];
+
+function marketingRequireManager_(emp) {
+  const role = String(emp && emp.systemRole || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'manager') throw new Error('هذه الخدمة متاحة للمدير والإداري فقط.');
+}
+function marketingEnsureHeaders_(sheetName, headers) {
+  let sheet = aSheet.getSheetByName(sheetName);
+  if (!sheet) sheet = aSheet.insertSheet(sheetName);
+  if (sheet.getLastRow() === 0 || !sheet.getLastColumn()) {
+    sheet.getRange(1,1,1,headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  let current = sheet.getRange(1,1,1,Math.max(1,sheet.getLastColumn())).getValues()[0].map(v=>String(v||'').trim());
+  headers.forEach(h=>{
+    if (current.indexOf(h) < 0) {
+      const col = sheet.getLastColumn()+1;
+      sheet.getRange(1,col).setValue(h);
+      current.push(h);
+    }
+  });
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+function marketingHeaderMap_(sheet) {
+  const headers = sheet.getRange(1,1,1,Math.max(1,sheet.getLastColumn())).getValues()[0].map(v=>String(v||'').trim());
+  const map = {};
+  headers.forEach((h,i)=>{ if(h) map[h]=i; });
+  return {headers:headers,map:map};
+}
+function marketingValue_(row, map, key) { return map[key] === undefined ? '' : row[map[key]]; }
+function marketingDateKey_(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const tz = 'Asia/Beirut';
+  if (Object.prototype.toString.call(value) === '[object Date]' && !isNaN(value.getTime())) return Utilities.formatDate(value,tz,'yyyy-MM-dd');
+  if (typeof value === 'number' && isFinite(value)) {
+    if (value >= 20000 && value <= 100000) {
+      const serialDate = new Date(Date.UTC(1899,11,30) + Math.round(value) * 86400000);
+      if (!isNaN(serialDate.getTime())) return Utilities.formatDate(serialDate,tz,'yyyy-MM-dd');
+    }
+    if (value > 100000000000) {
+      const epochDate = new Date(value);
+      if (!isNaN(epochDate.getTime())) return Utilities.formatDate(epochDate,tz,'yyyy-MM-dd');
+    }
+  }
+  const raw = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? '' : Utilities.formatDate(d,tz,'yyyy-MM-dd');
+}
+function inferMarketingCountry_(governorate) {
+  const value = String(governorate||'').trim();
+  if (!value) return '';
+  if (/دمشق|سوريا|سورية/i.test(value) || HAMWI_SYRIA_GOVS_.indexOf(value) >= 0) return 'Syria';
+  const locations = aSheet.getSheetByName('Locations');
+  if (locations && locations.getLastRow()>1) {
+    const known = locations.getRange(2,1,locations.getLastRow()-1,1).getValues().flat().map(x=>String(x||'').trim());
+    if (known.indexOf(value)>=0) return 'Lebanon';
+  }
+  return HAMWI_LEBANON_GOVS_.indexOf(value)>=0 ? 'Lebanon' : '';
+}
+function ensureMarketingSchema_() {
+  const props = PropertiesService.getScriptProperties();
+  const requiredCoreSheets = [
+    HAMWI_ADS_SHEET_,
+    HAMWI_AD_CAMPAIGNS_SHEET_,
+    HAMWI_REPORT_SETTINGS_SHEET_,
+    'AdProjectDescriptions',
+    'AdBrandTypes',
+    'AdPlacements',
+    'AdStatusTypes',
+    'AdPaymentMethods'
+  ];
+  const allExist = requiredCoreSheets.every(name => !!aSheet.getSheetByName(name));
+  if (allExist && props.getProperty('HAMWI_MARKETING_SCHEMA') === HAMWI_MARKETING_SCHEMA_VERSION_) return true;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error('قاعدة البيانات مشغولة الآن. أعد المحاولة بعد قليل.');
+  try {
+    const reportSh = marketingEnsureHeaders_('Reports',['country']);
+    const reportInfo = marketingHeaderMap_(reportSh);
+    if (reportInfo.map.country !== undefined && reportSh.getLastRow()>1) {
+      const col=reportInfo.map.country+1;
+      const govCol=reportInfo.map.governorate===undefined?0:reportInfo.map.governorate+1;
+      const vals=reportSh.getRange(2,1,reportSh.getLastRow()-1,reportSh.getLastColumn()).getValues();
+      const updates=vals.map(row=>{
+        const existing=String(row[col-1]||'').trim();
+        if(existing) return [existing];
+        return [inferMarketingCountry_(row[govCol-1])];
+      });
+      if(updates.length) reportSh.getRange(2,col,updates.length,1).setValues(updates);
+    }
+    const salesSh=marketingEnsureHeaders_('sales',['reportId','product','price','quantity','paymentMethod','currency']);
+    const salesInfo=marketingHeaderMap_(salesSh);
+    if(salesSh.getLastRow()>1) {
+      const data=salesSh.getRange(2,1,salesSh.getLastRow()-1,salesSh.getLastColumn()).getValues();
+      const pm=salesInfo.map.paymentMethod+1, cur=salesInfo.map.currency+1;
+      const pms=data.map(r=>[String(r[pm-1]||'').trim()||'cash']);
+      const curs=data.map(r=>[String(r[cur-1]||'').trim()||'UNVERIFIED']);
+      salesSh.getRange(2,pm,pms.length,1).setValues(pms);
+      salesSh.getRange(2,cur,curs.length,1).setValues(curs);
+    }
+    const compSh=marketingEnsureHeaders_('salesOfCompetitor',['reportId','product','price','quantity','paymentMethod','currency']);
+    if(compSh.getLastRow()>1) {
+      const inf=marketingHeaderMap_(compSh); const data=compSh.getRange(2,1,compSh.getLastRow()-1,compSh.getLastColumn()).getValues();
+      data.forEach((r,i)=>{ if(inf.map.currency!==undefined && !String(r[inf.map.currency]||'').trim()) compSh.getRange(i+2,inf.map.currency+1).setValue('UNVERIFIED'); if(inf.map.paymentMethod!==undefined && !String(r[inf.map.paymentMethod]||'').trim()) compSh.getRange(i+2,inf.map.paymentMethod+1).setValue('cash'); });
+    }
+    const productsSh=marketingEnsureHeaders_('Products',['unit','weightGrams','unitsPerPack','currency']);
+    const productsInfo=marketingHeaderMap_(productsSh);
+    if(productsSh.getLastRow()>1 && productsInfo.map.currency!==undefined){const c=productsInfo.map.currency+1;const rows=productsSh.getRange(2,1,productsSh.getLastRow()-1,productsSh.getLastColumn()).getValues();const fill=rows.map(r=>[String(r[c-1]||'').trim()||'UNVERIFIED']);productsSh.getRange(2,c,fill.length,1).setValues(fill);}
+    marketingEnsureHeaders_('Locations',['siteType']);
+    const competitorProductsSh=marketingEnsureHeaders_('ProductsOfCompetitor',['currency']);
+    if(competitorProductsSh.getLastRow()>1){const pi=marketingHeaderMap_(competitorProductsSh);const cc=pi.map.currency+1;const rows=competitorProductsSh.getRange(2,1,competitorProductsSh.getLastRow()-1,competitorProductsSh.getLastColumn()).getValues();const fill=rows.map(r=>[String(r[cc-1]||'').trim()||'UNVERIFIED']);competitorProductsSh.getRange(2,cc,fill.length,1).setValues(fill);}
+    const expIndex=marketingEnsureHeaders_(EXPENSES_INDEX_SHEET_NAME,EXPENSES_INDEX_HEADERS);
+    const expInfo=marketingHeaderMap_(expIndex);
+    if(expIndex.getLastRow()>1 && expInfo.map.currency!==undefined){const c=expInfo.map.currency+1;const rows=expIndex.getRange(2,1,expIndex.getLastRow()-1,expIndex.getLastColumn()).getValues();const fill=rows.map(r=>[String(r[c-1]||'').trim()||'UNVERIFIED']);expIndex.getRange(2,c,fill.length,1).setValues(fill);}
+    marketingEnsureHeaders_(HAMWI_AD_CAMPAIGNS_SHEET_,HAMWI_AD_CAMPAIGN_HEADERS_);
+    marketingEnsureHeaders_(HAMWI_ADS_SHEET_,HAMWI_AD_HEADERS_);
+    const settings=marketingEnsureHeaders_(HAMWI_REPORT_SETTINGS_SHEET_,['setting','value','description']);
+    const existing=settings.getLastRow()>1?settings.getRange(2,1,settings.getLastRow()-1,2).getValues():[];
+    const keys=new Set(existing.map(r=>String(r[0]||'')));
+    const defaults=[
+      ['country','Lebanon','نطاق التقارير المعتمد'],
+      ['currency','USD','عملة عرض المحصلات والأسعار النقدية حسب اعتماد الإدارة'],
+      ['timeZone','Asia/Beirut','المنطقة الزمنية للتقارير'],
+      ['defaultPaymentMethod','cash','طريقة التحصيل الافتراضية للمبيعات'],
+      ['weekStartsOn','Monday','بداية الأسبوع يوم الاثنين'],
+      ['reportingVersion','v104','نسخة نظام التقارير'],
+      ['legacyCurrencyPolicy','needs_review','لا تُعامل السجلات القديمة ذات العملة الفارغة كدولار قبل تأكيدها']
+    ];
+    const missing=defaults.filter(r=>!keys.has(r[0]));
+    if(missing.length) settings.getRange(settings.getLastRow()+1,1,missing.length,3).setValues(missing);
+    const versionRow=existing.findIndex(r=>String(r[0]||'')==='reportingVersion');
+    if(versionRow>=0) settings.getRange(versionRow+2,2).setValue('v104');
+    const adTypes=marketingEnsureHeaders_('AdTypes',['adType','description']);
+    if(adTypes.getLastRow()<2) adTypes.getRange(2,1,8,2).setValues([
+      ['رقمي','إعلانات المنصات الرقمية ووسائل التواصل'],['مولات','واجهات ومساحات المولات'],['نقاط بيع','مواد العرض داخل نقاط البيع'],['خارجي','لوحات وبنرات خارجية'],['مطبوعات','بروشورات ومواد مطبوعة'],['ميداني','تنفيذ حملات ميدانية'],['رعاية','رعاية فعاليات وأنشطة'],['أخرى','أنواع أخرى']
+    ]);
+
+    const ensureLookupSheet_ = (sheetName, colHeader, defaultValues) => {
+      const sh = marketingEnsureHeaders_(sheetName, [colHeader, 'active']);
+      if (sh.getLastRow() < 2 && Array.isArray(defaultValues) && defaultValues.length) {
+        sh.getRange(2, 1, defaultValues.length, 2).setValues(defaultValues.map(v => [v, 'yes']));
+      }
+      return sh;
+    };
+    ensureLookupSheet_('AdProjectDescriptions', 'name', [
+      'أرمة خارجية', 'لوحة داخلية', 'واجهة', 'ستاند ثابت', 'ستاند خشب',
+      'ستاند متحرك', 'تلبيس بلوك', 'شادر', 'شمسية', 'سيارة'
+    ]);
+    ensureLookupSheet_('AdBrandTypes', 'name', [
+      'بن الحموي', 'سيتي كافيه', 'سيتي كافيه آيس', 'اونو سيريسو',
+      'بن الحموي وسيتي كافيه', 'بن الحموي وسيتي كافيه آيس'
+    ]);
+    ensureLookupSheet_('AdPlacements', 'name', ['خارجي', 'داخلي']);
+    ensureLookupSheet_('AdStatusTypes', 'name', ['موقع جديد', 'صيانة اعلان', 'تجديد اعلان']);
+    ensureLookupSheet_('AdPaymentMethods', 'name', ['كاش', 'بنك', 'أخرى']);
+    props.setProperty('HAMWI_MARKETING_SCHEMA',HAMWI_MARKETING_SCHEMA_VERSION_);
+    invalidateCachesForScope_('reports');
+    bumpDataVersion_('reports');
+    return true;
+  } finally { lock.releaseLock(); }
+}
+function marketingReadObjects_(sheet) {
+  if(!sheet || sheet.getLastRow()<2) return [];
+  const info=marketingHeaderMap_(sheet); const rows=sheet.getRange(2,1,sheet.getLastRow()-1,info.headers.length).getValues();
+  return rows.map(row=>{ const o={}; info.headers.forEach((h,i)=>{if(h)o[h]=row[i];}); return o; });
+}
+function marketingUserAllowedIds_(emp) {
+  const role=String(emp.systemRole||'').toLowerCase();
+  if(role==='admin') return null;
+  const ids=getTeamMemberIds(emp.id,role)||[]; ids.push(String(emp.id)); return new Set(ids.map(String));
+}
+function getAdsCenterData_(emp) {
+  marketingRequireManager_(emp); ensureMarketingSchema_();
+  const allowed=marketingUserAllowedIds_(emp);
+  let campaigns=marketingReadObjects_(aSheet.getSheetByName(HAMWI_AD_CAMPAIGNS_SHEET_));
+  let ads=marketingReadObjects_(aSheet.getSheetByName(HAMWI_ADS_SHEET_));
+  if(allowed){campaigns=campaigns.filter(x=>allowed.has(String(x.createdById||'')));ads=ads.filter(x=>allowed.has(String(x.createdById||'')));}
+  const names={};campaigns.forEach(c=>names[String(c.campaignId)]=c.name);
+  ads.forEach(a=>{
+    a.campaignName=names[String(a.campaignId)]||'';
+    a.adDate=marketingDateKey_(a.adDate);
+    a.requestDate=marketingDateKey_(a.requestDate||a.adDate);
+    if (!a.imageUrls && a.imageUrlsJson) {
+      try { a.imageUrls = JSON.parse(a.imageUrlsJson); } catch (e) { a.imageUrls = []; }
+    }
+  });
+  campaigns.forEach(c=>{c.startDate=marketingDateKey_(c.startDate);c.endDate=marketingDateKey_(c.endDate);});
+  ads=ads.filter(x=>String(x.status||'active')!=='archived').sort((a,b)=>String(b.requestDate||b.adDate).localeCompare(String(a.requestDate||a.adDate))).slice(0,500);
+  campaigns=campaigns.filter(x=>String(x.status||'active')!=='archived').sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+
+  // قراءة البلد من ReportSettings
+  const settingsRows = marketingReadObjects_(aSheet.getSheetByName(HAMWI_REPORT_SETTINGS_SHEET_));
+  const countrySettingRow = settingsRows.find(r => String(r.setting || '').trim() === 'country');
+  const rawCountry = String((countrySettingRow && countrySettingRow.value) || 'Syria').trim();
+  const countryMapAr = {
+    'syria': 'سوريا', 'سوريا': 'سوريا',
+    'lebanon': 'لبنان', 'لبنان': 'لبنان',
+    'iraq': 'العراق', 'العراق': 'العراق',
+    'jordan': 'الاردن', 'الأردن': 'الاردن', 'الاردن': 'الاردن',
+    'egypt': 'مصر', 'مصر': 'مصر',
+    'turkey': 'تركيا', 'تركيا': 'تركيا',
+    'saudi arabia': 'السعودية', 'السعودية': 'السعودية'
+  };
+  const countryDisplay = countryMapAr[rawCountry.toLowerCase()] || rawCountry;
+
+  // قراءة المحافظات والمناطق وأسماء المراكز من صفحة Locations
+  const locSheet = aSheet.getSheetByName('Locations');
+  const locations = [];
+  if (locSheet && locSheet.getLastRow() > 1) {
+    const locVals = locSheet.getRange(2, 1, locSheet.getLastRow() - 1, Math.min(4, locSheet.getLastColumn())).getValues();
+    locVals.forEach(r => {
+      const gov = String(r[0] || '').trim();
+      const region = String(r[1] || '').trim();
+      const market = String(r[2] || '').trim();
+      const siteType = String(r[3] || '').trim();
+      if (gov || region || market) {
+        locations.push({ gov: gov, region: region, market: market, siteType: siteType });
+      }
+    });
+  }
+
+  const readLookupList_ = (sheetName) => {
+    const rows = marketingReadObjects_(aSheet.getSheetByName(sheetName));
+    return rows
+      .filter(r => String(r.active || 'yes').trim().toLowerCase() !== 'no')
+      .map(r => String(r.name || r.adType || '').trim())
+      .filter(Boolean);
+  };
+
+  return {
+    status: 'success',
+    campaigns: campaigns,
+    ads: ads,
+    currency: 'دولار أمريكي',
+    country: countryDisplay,
+    countryRaw: rawCountry,
+    locations: locations,
+    lookups: {
+      projectDescriptions: readLookupList_('AdProjectDescriptions'),
+      adTypes: readLookupList_('AdBrandTypes'),
+      placements: readLookupList_('AdPlacements'),
+      statusTypes: readLookupList_('AdStatusTypes'),
+      paymentMethods: readLookupList_('AdPaymentMethods')
+    }
+  };
+}
+function saveAdsCampaign_(payload,emp) {
+  marketingRequireManager_(emp); ensureMarketingSchema_(); payload=payload||{};
+  const name=String(payload.name||'').trim(); if(!name) throw new Error('اسم الحملة مطلوب.');
+  const start=marketingDateKey_(payload.startDate), end=marketingDateKey_(payload.endDate);
+  if(start&&end&&end<start) throw new Error('تاريخ نهاية الحملة يجب أن يكون بعد تاريخ البداية.');
+  const sheet=aSheet.getSheetByName(HAMWI_AD_CAMPAIGNS_SHEET_);const headers=marketingHeaderMap_(sheet).headers;
+  const id='CMP-'+Utilities.getUuid();const now=new Date().toISOString();
+  const row=headers.map(h=>({campaignId:id,name:name,objective:String(payload.objective||''),product:String(payload.product||''),channel:String(payload.channel||''),budgetUSD:Math.max(0,Number(payload.budgetUSD)||0),startDate:start,endDate:end,notes:String(payload.notes||''),status:'active',createdById:String(emp.id),createdByName:String(emp.name||''),createdAt:now,updatedAt:now}[h]??''));
+  const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('الخادم مشغول، أعد المحاولة.');
+  try{sheet.appendRow(row);SpreadsheetApp.flush();bumpDataVersion_('reports');return {status:'success',campaignId:id};}finally{lock.releaseLock();}
+}
+function saveAd_(payload,emp) {
+  marketingRequireManager_(emp); ensureMarketingSchema_(); payload=payload||{};
+  const centerName=String(payload.centerName||payload.adName||'').trim();
+  const adType=String(payload.adType||'').trim();
+  if(!centerName||!adType) throw new Error('اسم المركز ونوع الإعلان مطلوبان.');
+  const requestDate=marketingDateKey_(payload.requestDate||payload.adDate);
+  if(!requestDate) throw new Error('تاريخ الطلب مطلوب.');
+
+  const dataUrls=[];
+  if(Array.isArray(payload.imageDataUrls)){
+    payload.imageDataUrls.forEach(u=>{ if(String(u||'').trim()) dataUrls.push(String(u).trim()); });
+  }
+  if(!dataUrls.length && String(payload.imageDataUrl||'').trim()){
+    dataUrls.push(String(payload.imageDataUrl).trim());
+  }
+
+  const imageUrls=[];
+  if(dataUrls.length){
+    const folders=DriveApp.getFoldersByName('HAMWI_Ads_Images');
+    const folder=folders.hasNext()?folders.next():DriveApp.createFolder('HAMWI_Ads_Images');
+    for(let i=0;i<dataUrls.length;i++){
+      const match=dataUrls[i].match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/);
+      if(!match) throw new Error('صيغة الصورة غير مدعومة.');
+      const bytes=Utilities.base64Decode(match[2]);
+      if(bytes.length>3*1024*1024) throw new Error('حجم الصورة يتجاوز 3MB.');
+      const ext=match[1].split('/')[1].replace('jpeg','jpg');
+      const blob=Utilities.newBlob(bytes,match[1],'COM_TM_AD_'+Date.now()+'_'+(i+1)+'.'+ext);
+      const file=folder.createFile(blob);
+      try{if(emp.username&&String(emp.username).indexOf('@')>0)file.addViewer(String(emp.username));}catch(e){}
+      imageUrls.push(file.getUrl());
+    }
+  }
+
+  const qty=Math.max(1,Math.floor(Number(payload.quantity??payload.adCount)||1));
+  const areaSqm=Math.max(0,Number(payload.areaSqm)||0);
+  const meterPrice=Math.max(0,Number(payload.meterPrice)||0);
+  const unitPrice=Math.max(0,Number(payload.unitPrice)||0);
+  const transportCost=Math.max(0,Number(payload.transportCost)||0);
+  const rawTotal=Number(payload.totalCost??payload.spendUSD);
+  const computedTotal=((unitPrice>0?unitPrice:(meterPrice*areaSqm))*qty)+transportCost;
+  const totalCost=Number.isFinite(rawTotal)&&rawTotal>0?rawTotal:Math.max(0,computedTotal);
+
+  const sheet=marketingEnsureHeaders_(HAMWI_ADS_SHEET_,HAMWI_AD_HEADERS_),headers=marketingHeaderMap_(sheet).headers;
+  const id='AD-'+Utilities.getUuid(),now=new Date().toISOString();
+  const values={
+    adId:id,
+    formCode:String(payload.formCode||'COM-TM-AD-F0201'),
+    requestDate:requestDate,
+    country:String(payload.country||'').trim(),
+    governorate:String(payload.governorate||'').trim(),
+    region:String(payload.region||'').trim(),
+    centerName:centerName,
+    centerType:String(payload.centerType||'').trim(),
+    detailedAddress:String(payload.detailedAddress||'').trim(),
+    projectDesc:String(payload.projectDesc||'').trim(),
+    adType:adType,
+    placement:String(payload.placement||'').trim(),
+    adStatusType:String(payload.adStatusType||'').trim(),
+    vendorCompany:String(payload.vendorCompany||'').trim(),
+    paymentMethod:String(payload.paymentMethod||'كاش').trim(),
+    executionDays:Math.max(1,Math.floor(Number(payload.executionDays)||1)),
+    material:String(payload.material||'').trim(),
+    dimensions:String(payload.dimensions||'').trim(),
+    areaSqm:areaSqm,
+    meterPrice:meterPrice,
+    quantity:qty,
+    unitPrice:unitPrice,
+    totalCost:totalCost,
+    currency:String(payload.currency||'دولار أمريكي').trim(),
+    transportCost:transportCost,
+    imageUrl:imageUrls[0]||'',
+    imageUrlsJson:JSON.stringify(imageUrls),
+    notes:String(payload.notes||'').trim(),
+    status:'active',
+    createdById:String(emp.id),
+    createdByName:String(emp.name||''),
+    createdAt:now,
+    updatedAt:now
+  };
+  const row=headers.map(h=>values[h]===undefined?'':values[h]);
+  const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('الخادم مشغول، أعد المحاولة.');
+  try{sheet.appendRow(row);SpreadsheetApp.flush();bumpDataVersion_('reports');return {status:'success',adId:id,imageUrl:values.imageUrl,imageUrls:imageUrls};}finally{lock.releaseLock();}
+}
+
+function archiveAdsRecord_(payload,emp) {
+  marketingRequireManager_(emp);ensureMarketingSchema_();const id=String(payload&&payload.adId||'').trim();if(!id)throw new Error('معرّف الإعلان غير صالح.');
+  const sh=aSheet.getSheetByName(HAMWI_ADS_SHEET_),info=marketingHeaderMap_(sh);if(info.map.adId===undefined||info.map.status===undefined)throw new Error('بنية سجل الإعلانات غير مكتملة.');
+  if(sh.getLastRow()<2) throw new Error('الإعلان غير موجود.');
+  const data=sh.getRange(2,1,sh.getLastRow()-1,info.headers.length).getValues();
+  for(let i=0;i<data.length;i++){if(String(data[i][info.map.adId])===id){const allowed=marketingUserAllowedIds_(emp);if(allowed&&!allowed.has(String(data[i][info.map.createdById]||'')))throw new Error('لا تملك صلاحية أرشفة هذا الإعلان.');sh.getRange(i+2,info.map.status+1).setValue('archived');sh.getRange(i+2,info.map.updatedAt+1).setValue(new Date().toISOString());bumpDataVersion_('reports');return {status:'success'};}}
+  throw new Error('الإعلان غير موجود.');
+}
+function marketingIsLebanonReport_(r) {
+  const country=String(r.country||'').trim().toLowerCase();
+  if(country==='lebanon' || country==='لبنان') return true;
+  if(country && country!=='lebanon' && country!=='لبنان') return false;
+  const gov=String(r.governorate||'').trim();
+  if(/دمشق|سوريا|سورية/i.test(gov) || HAMWI_SYRIA_GOVS_.indexOf(gov)>=0)return false;
+  const locations=aSheet.getSheetByName('Locations');
+  if(locations&&locations.getLastRow()>1){const known=locations.getRange(2,1,locations.getLastRow()-1,1).getValues().flat().map(x=>String(x||'').trim());if(known.indexOf(gov)>=0)return true;}
+  return HAMWI_LEBANON_GOVS_.indexOf(gov)>=0;
+}
+function marketingBetween_(key,from,to){return !!key && (!from||key>=from) && (!to||key<=to);}
+function marketingCurrencyIsUsd_(currency) {
+  return String(currency || '').trim().toUpperCase() === 'USD';
+}
+function marketingSaleCountsAsUsdCash_(sale) {
+  const payment = String(sale && sale.paymentMethod || 'cash').trim().toLowerCase();
+  return payment === 'cash' && marketingCurrencyIsUsd_(sale && sale.currency);
+}
+function marketingSummarizeReports_(reports) {
+  const byGov={},byProduct={},byEvent={},byCampaign={},byPoint={},bySiteType={},byCompetitorProduct={},bySampleItem={};
+  let salesUSD=0,salesQuantity=0,competitorSalesUSD=0,competitorSalesQuantity=0;
+  let tastingQuantity=0,sampleQuantity=0,giftQuantity=0,displayQuantity=0,unclassifiedExpenseQuantity=0,unclassifiedExpenseLines=0,weightedKg=0,weightedRows=0,unweightedRows=0,zeroPriceRows=0,competitorLines=0;
+  let unverifiedCurrencyRows=0,nonCashRows=0,unverifiedCompetitorCurrencyRows=0;
+  const weightSheet=aSheet.getSheetByName('Products');
+  const productRows=weightSheet&&weightSheet.getLastRow()>1?weightSheet.getDataRange().getValues():[];
+  const productWeights={};
+  if(productRows.length){
+    const h=productRows[0].map(x=>String(x||'').trim());
+    const nameIdx=h.indexOf('product'),gramsIdx=h.indexOf('weightGrams');
+    for(let i=1;i<productRows.length;i++){
+      const n=String(productRows[i][nameIdx>=0?nameIdx:1]||'').trim();
+      const g=Number(productRows[i][gramsIdx>=0?gramsIdx:-1])||0;
+      if(n&&g>0)productWeights[n]=g;
+    }
+  }
+  const locationSheet=aSheet.getSheetByName('Locations');
+  const locationTypeMap={};
+  if(locationSheet&&locationSheet.getLastRow()>1){
+    const ldata=locationSheet.getDataRange().getValues(),lh=ldata[0].map(x=>String(x||'').trim());
+    const marketIdx=lh.indexOf('market'),typeIdx=lh.indexOf('siteType');
+    for(let i=1;i<ldata.length;i++){
+      const market=String(ldata[i][marketIdx>=0?marketIdx:2]||'').trim();
+      const siteType=String(typeIdx>=0&&ldata[i][typeIdx]||'').trim();
+      if(market&&siteType)locationTypeMap[market]=siteType;
+    }
+  }
+  const unclassifiedUsed={};
+  reports.forEach(r=>{
+    const gov=String(r.governorate||'غير محدد');
+    const event=String(r.event||'غير محدد');
+    const camp=String(r.campaign||'غير محدد');
+    const point=String(r.market||r.region||'غير محدد');
+    if(!byGov[gov])byGov[gov]={name:gov,reportCount:0,salesUSD:0};byGov[gov].reportCount++;
+    if(!byEvent[event])byEvent[event]={name:event,reportCount:0,salesUSD:0};byEvent[event].reportCount++;
+    if(!byCampaign[camp])byCampaign[camp]={name:camp,reportCount:0,salesUSD:0};byCampaign[camp].reportCount++;
+    if(!byPoint[point])byPoint[point]={name:point,governorate:gov,reportCount:0,salesUSD:0};byPoint[point].reportCount++;
+    const siteType=String(locationTypeMap[point]||'غير مصنف');
+    if(siteType==='غير مصنف')unclassifiedUsed[point]=true;
+    if(!bySiteType[siteType])bySiteType[siteType]={name:siteType,reportCount:0,salesUSD:0};bySiteType[siteType].reportCount++;
+    (r.sales||[]).forEach(s=>{
+      const qty=Number(s.quantity)||0,price=Number(s.price)||0,name=String(s.product||'غير محدد');
+      const payment=String(s.paymentMethod||'cash').trim().toLowerCase();
+      if(payment!=='cash'){nonCashRows++;return;}
+      salesQuantity+=qty;
+      if(price<=0)zeroPriceRows++;
+      if(!byProduct[name])byProduct[name]={name:name,salesUSD:0,quantity:0,weightKg:0};
+      byProduct[name].quantity+=qty;
+      const g=Number(productWeights[name])||0;
+      if(g>0){const kg=qty*g/1000;weightedKg+=kg;weightedRows++;byProduct[name].weightKg+=kg;}
+      else if(qty)unweightedRows++;
+      if(marketingSaleCountsAsUsdCash_(s)){
+        const amount=qty*price;salesUSD+=amount;byProduct[name].salesUSD+=amount;
+        byGov[gov].salesUSD+=amount;byEvent[event].salesUSD+=amount;byCampaign[camp].salesUSD+=amount;byPoint[point].salesUSD+=amount;bySiteType[siteType].salesUSD+=amount;
+      } else {
+        unverifiedCurrencyRows++;
+      }
+    });
+    (r.salesOfCompetitor||[]).forEach(s=>{
+      const qty=Number(s.quantity)||0,price=Number(s.price)||0,name=String(s.product||'غير محدد');
+      const payment=String(s.paymentMethod||'cash').trim().toLowerCase();
+      if(payment!=='cash')return;
+      competitorSalesQuantity+=qty;competitorLines++;
+      if(!byCompetitorProduct[name])byCompetitorProduct[name]={name:name,salesUSD:0,quantity:0};
+      byCompetitorProduct[name].quantity+=qty;
+      if(marketingSaleCountsAsUsdCash_(s)){const amount=qty*price;competitorSalesUSD+=amount;byCompetitorProduct[name].salesUSD+=amount;}
+      else unverifiedCompetitorCurrencyRows++;
+    });
+    (r.expenses||[]).forEach(e=>{
+      const qty=Number(e.quantity)||0,name=String(e.item||'مواد غير محددة');
+      const method=String(e.paymentMethod||'').trim();
+      if(method==='تذوق')tastingQuantity+=qty;
+      else if(method==='عينات')sampleQuantity+=qty;
+      else if(method==='هدايا')giftQuantity+=qty;
+      else if(method==='عرض مستهلك')displayQuantity+=qty;
+      else {unclassifiedExpenseQuantity+=qty;unclassifiedExpenseLines++;}
+      if(!bySampleItem[name])bySampleItem[name]={name:name,quantity:0,tasting:0,samples:0,gifts:0,display:0,unclassified:0};
+      bySampleItem[name].quantity+=qty;
+      if(method==='تذوق')bySampleItem[name].tasting+=qty;
+      else if(method==='عينات')bySampleItem[name].samples+=qty;
+      else if(method==='هدايا')bySampleItem[name].gifts+=qty;
+      else if(method==='عرض مستهلك')bySampleItem[name].display+=qty;
+      else bySampleItem[name].unclassified+=qty;
+    });
+  });
+  const sort=(obj,key)=>Object.keys(obj).map(k=>obj[k]).sort((a,b)=>(Number(b[key])||0)-(Number(a[key])||0));
+  return {
+    reportCount:reports.length,pointCount:Object.keys(byPoint).filter(k=>k!=='غير محدد').length,
+    salesUSD:salesUSD,salesQuantity:salesQuantity,
+    competitorSalesUSD:competitorSalesUSD,competitorSalesQuantity:competitorSalesQuantity,competitorLines:competitorLines,
+    tastingQuantity:tastingQuantity,sampleQuantity:sampleQuantity,giftQuantity:giftQuantity,displayQuantity:displayQuantity,unclassifiedExpenseQuantity:unclassifiedExpenseQuantity,unclassifiedExpenseLines:unclassifiedExpenseLines,
+    totalWeightKg:weightedRows?weightedKg:null,weightedSalesLines:weightedRows,unweightedSalesLines:unweightedRows,zeroPriceRows:zeroPriceRows,
+    unverifiedCurrencyRows:unverifiedCurrencyRows,nonCashRows:nonCashRows,unverifiedCompetitorCurrencyRows:unverifiedCompetitorCurrencyRows,
+    byGovernorate:sort(byGov,'salesUSD'),byProduct:sort(byProduct,'salesUSD'),
+    byEvent:sort(byEvent,'reportCount'),byCampaign:sort(byCampaign,'salesUSD'),
+    bySiteType:sort(bySiteType,'salesUSD'),unclassifiedLocations:Object.keys(unclassifiedUsed).length,
+    topPoints:sort(byPoint,'salesUSD').slice(0,20),
+    byCompetitorProduct:sort(byCompetitorProduct,'salesUSD'),bySampleItem:sort(bySampleItem,'quantity')
+  };
+}
+
+function marketingSummarizeAds_(from,to,emp) {
+  const allowed=marketingUserAllowedIds_(emp);const campaigns=marketingReadObjects_(aSheet.getSheetByName(HAMWI_AD_CAMPAIGNS_SHEET_));const ads=marketingReadObjects_(aSheet.getSheetByName(HAMWI_ADS_SHEET_));
+  const activeCampaigns=campaigns.filter(c=>String(c.status||'active')!=='archived'&&(!allowed||allowed.has(String(c.createdById||''))));
+  const campaignMap={};activeCampaigns.forEach(c=>campaignMap[String(c.campaignId)]=c);
+  const rows=ads.filter(a=>String(a.status||'active')!=='archived'&&(!allowed||allowed.has(String(a.createdById||'')))&&marketingBetween_(marketingDateKey_(a.adDate),from,to));
+  const byType={},byGov={},byProduct={};let count=0,spend=0,reach=0,impressions=0,engagement=0,clicks=0;
+  rows.forEach(a=>{const c=Number(a.adCount)||0;count+=c;spend+=Number(a.spendUSD)||0;reach+=Number(a.reach)||0;impressions+=Number(a.impressions)||0;engagement+=Number(a.engagement)||0;clicks+=Number(a.clicks)||0;
+    const type=String(a.adType||'أخرى'),gov=String(a.governorate||'غير محدد'),prod=String(a.product||'غير محدد');
+    [[byType,type],[byGov,gov],[byProduct,prod]].forEach(pair=>{if(!pair[0][pair[1]])pair[0][pair[1]]={name:pair[1],adCount:0,spendUSD:0};pair[0][pair[1]].adCount+=c;pair[0][pair[1]].spendUSD+=Number(a.spendUSD)||0;});
+  });
+  const uniqueCampaigns=new Set(rows.map(a=>String(a.campaignId||'')).filter(x=>x&&campaignMap[x]));
+  const sort=obj=>Object.keys(obj).map(k=>obj[k]).sort((a,b)=>b.adCount-a.adCount);
+  return {adCount:count,campaignCount:uniqueCampaigns.size,adRecords:rows.length,spendUSD:spend,reach:reach,impressions:impressions,engagement:engagement,clicks:clicks,byType:sort(byType),byGovernorate:sort(byGov),byProduct:sort(byProduct),campaigns:activeCampaigns.filter(c=>uniqueCampaigns.has(String(c.campaignId))),rows:rows.slice(0,250).map(a=>Object.assign({},a,{adDate:marketingDateKey_(a.adDate),campaignName:(campaignMap[String(a.campaignId)]||{}).name||''}))};
+}
+function marketingCountUnverifiedProductPrices_() {
+  const sheet=aSheet.getSheetByName('Products');
+  if(!sheet||sheet.getLastRow()<2)return 0;
+  const info=marketingHeaderMap_(sheet);
+  if(info.map.product===undefined||info.map.price===undefined||info.map.currency===undefined)return 0;
+  const rows=sheet.getRange(2,1,sheet.getLastRow()-1,sheet.getLastColumn()).getValues();
+  return rows.filter(r=>String(r[info.map.product]||'').trim()&&(Number(r[info.map.price])||0)>0&&!marketingCurrencyIsUsd_(r[info.map.currency])).length;
+}
+
+function marketingSummarizeOperationalExpenses_(from,to) {
+  const sheet=aSheet.getSheetByName(EXPENSES_INDEX_SHEET_NAME);
+  const result={approvedUSD:0,draftUSD:0,rejectedUSD:0,approvedCount:0,draftCount:0,rejectedCount:0,unverifiedCurrencyRows:0,rows:[]};
+  if(!sheet||sheet.getLastRow()<2)return result;
+  const info=marketingHeaderMap_(sheet),dateCol=info.map['التاريخ'],govCol=info.map['المحافظة'],amountCol=info.map['الإجمالي'],statusCol=info.map['الحالة'],currencyCol=info.map.currency;
+  const data=sheet.getRange(2,1,sheet.getLastRow()-1,sheet.getLastColumn()).getValues();
+  data.forEach(r=>{
+    const date=expensesDateKey_(dateCol===undefined?'':r[dateCol]);if(!marketingBetween_(date,from,to))return;
+    const gov=String(govCol===undefined?'':r[govCol]||'');
+    if(inferMarketingCountry_(gov)!=='Lebanon')return;
+    const currency=String(currencyCol===undefined?'UNVERIFIED':r[currencyCol]||'UNVERIFIED').toUpperCase();
+    if(!marketingCurrencyIsUsd_(currency)){result.unverifiedCurrencyRows++;return;}
+    const amount=Number(amountCol===undefined?0:r[amountCol])||0;
+    const status=String(statusCol===undefined?'مسودة':r[statusCol]||'مسودة');
+    if(status===EXPENSES_STATUS_APPROVED){result.approvedUSD+=amount;result.approvedCount++;}
+    else if(status===EXPENSES_STATUS_REJECTED){result.rejectedUSD+=amount;result.rejectedCount++;}
+    else {result.draftUSD+=amount;result.draftCount++;}
+    result.rows.push({date:date,governorate:gov,amountUSD:amount,status:status});
+  });
+  return result;
+}
+
+function marketingPreviousRange_(from,to,periodType) {
+  const f=new Date(from+'T12:00:00Z'),t=new Date(to+'T12:00:00Z');
+  const type=String(periodType||'custom');
+  if(type==='daily'){
+    const p=new Date(f);p.setUTCDate(p.getUTCDate()-1);const k=marketingDateKey_(p);return {from:k,to:k};
+  }
+  if(type==='weekly'){
+    const p1=new Date(f),p2=new Date(t);p1.setUTCDate(p1.getUTCDate()-7);p2.setUTCDate(p2.getUTCDate()-7);return {from:marketingDateKey_(p1),to:marketingDateKey_(p2)};
+  }
+  if(type==='monthly'){
+    const pTo=new Date(f.getTime()-86400000);
+    const pFrom=new Date(Date.UTC(pTo.getUTCFullYear(),pTo.getUTCMonth(),1));
+    return {from:marketingDateKey_(pFrom),to:marketingDateKey_(pTo)};
+  }
+  if(type==='yearly'){
+    const year=f.getUTCFullYear()-1;
+    return {from:year+'-01-01',to:year+'-12-31'};
+  }
+  const span=Math.round((t-f)/86400000)+1;
+  const pTo=new Date(f.getTime()-86400000),pFrom=new Date(pTo.getTime()-(span-1)*86400000);
+  return {from:marketingDateKey_(pFrom),to:marketingDateKey_(pTo)};
+}
+function marketingPercentChange_(current,previous) {
+  const c=Number(current)||0,p=Number(previous)||0;
+  if(p>0)return Math.round(((c-p)/p)*1000)/10;
+  return c>0?null:0;
+}
+function getMarketingReportData_(payload,emp) {
+  marketingRequireManager_(emp);ensureMarketingSchema_();payload=payload||{};
+  const from=marketingDateKey_(payload.dateFrom),to=marketingDateKey_(payload.dateTo);
+  if(!from||!to||to<from)throw new Error('حدد فترة تقرير صحيحة.');
+  const periodType=String(payload.periodType||'custom');
+  const all=getReports(emp.id,emp.systemRole,emp.name,'all');
+  const eligible=(Array.isArray(all)?all:[]).filter(marketingIsLebanonReport_);
+  const currentReports=eligible.filter(r=>marketingBetween_(marketingDateKey_(r.date),from,to));
+  const reportSummary=marketingSummarizeReports_(currentReports);
+  const ads=marketingSummarizeAds_(from,to,emp);
+  const operatingExpenses=marketingSummarizeOperationalExpenses_(from,to);
+  const unverifiedProductPrices=marketingCountUnverifiedProductPrices_();
+  const prevRange=marketingPreviousRange_(from,to,periodType),prevFrom=prevRange.from,prevTo=prevRange.to;
+  const prevReports=eligible.filter(r=>marketingBetween_(marketingDateKey_(r.date),prevFrom,prevTo));
+  const prevR=marketingSummarizeReports_(prevReports),prevA=marketingSummarizeAds_(prevFrom,prevTo,emp);
+  const prevExpenses=marketingSummarizeOperationalExpenses_(prevFrom,prevTo);
+  const summary={
+    reportCount:reportSummary.reportCount,pointCount:reportSummary.pointCount,
+    salesUSD:reportSummary.salesUSD,salesQuantity:reportSummary.salesQuantity,
+    competitorSalesUSD:reportSummary.competitorSalesUSD,competitorSalesQuantity:reportSummary.competitorSalesQuantity,
+    tastingQuantity:reportSummary.tastingQuantity,sampleQuantity:reportSummary.sampleQuantity,giftQuantity:reportSummary.giftQuantity,displayQuantity:reportSummary.displayQuantity,unclassifiedExpenseQuantity:reportSummary.unclassifiedExpenseQuantity,unclassifiedExpenseLines:reportSummary.unclassifiedExpenseLines,totalWeightKg:reportSummary.totalWeightKg,
+    approvedExpensesUSD:operatingExpenses.approvedUSD,draftExpensesUSD:operatingExpenses.draftUSD,rejectedExpensesUSD:operatingExpenses.rejectedUSD,unverifiedExpenseCurrencyRows:operatingExpenses.unverifiedCurrencyRows,
+    adCount:ads.adCount,campaignCount:ads.campaignCount,adRecords:ads.adRecords,adSpendUSD:ads.spendUSD,
+    reach:ads.reach,impressions:ads.impressions,engagement:ads.engagement,clicks:ads.clicks
+  };
+  const previous={
+    reportCount:prevR.reportCount,pointCount:prevR.pointCount,salesUSD:prevR.salesUSD,salesQuantity:prevR.salesQuantity,
+    competitorSalesUSD:prevR.competitorSalesUSD,competitorSalesQuantity:prevR.competitorSalesQuantity,
+    unverifiedCurrencyRows:prevR.unverifiedCurrencyRows,unverifiedExpenseCurrencyRows:prevExpenses.unverifiedCurrencyRows,
+    approvedExpensesUSD:prevExpenses.approvedUSD,adCount:prevA.adCount,campaignCount:prevA.campaignCount,adSpendUSD:prevA.spendUSD
+  };
+  const comparisons={
+    reportCount:marketingPercentChange_(summary.reportCount,previous.reportCount),
+    salesUSD:(reportSummary.unverifiedCurrencyRows||prevR.unverifiedCurrencyRows)?null:marketingPercentChange_(summary.salesUSD,previous.salesUSD),
+    competitorSalesUSD:(reportSummary.unverifiedCompetitorCurrencyRows||prevR.unverifiedCompetitorCurrencyRows)?null:marketingPercentChange_(summary.competitorSalesUSD,previous.competitorSalesUSD),
+    adCount:marketingPercentChange_(summary.adCount,previous.adCount),
+    campaignCount:marketingPercentChange_(summary.campaignCount,previous.campaignCount),
+    adSpendUSD:marketingPercentChange_(summary.adSpendUSD,previous.adSpendUSD),
+    approvedExpensesUSD:(operatingExpenses.unverifiedCurrencyRows||prevExpenses.unverifiedCurrencyRows)?null:marketingPercentChange_(summary.approvedExpensesUSD,previous.approvedExpensesUSD)
+  };
+  const quality=[];
+  if(reportSummary.zeroPriceRows)quality.push('يوجد '+reportSummary.zeroPriceRows+' سطر مبيعات بسعر صفر أو فارغ؛ راجعها قبل اعتماد الإيراد.');
+  if(unverifiedProductPrices)quality.push('يوجد '+unverifiedProductPrices+' سعرًا أساسيًا في Products لم تُؤكد عملته USD؛ راجع عمود currency قبل الاعتماد على الأسعار الجديدة.');
+  if(reportSummary.unverifiedCurrencyRows)quality.push('يوجد '+reportSummary.unverifiedCurrencyRows+' سطر مبيعات بعملة غير مؤكدة؛ لم تُحتسب قيمته ضمن إجمالي USD. راجع عمود currency في sales وحدد USD بعد التأكد.');
+  if(reportSummary.nonCashRows)quality.push('يوجد '+reportSummary.nonCashRows+' سطر مبيعات غير نقدي؛ استُبعد من محصلة النقدي وفق إعداد all_cash.');
+  if(reportSummary.unverifiedCompetitorCurrencyRows)quality.push('يوجد '+reportSummary.unverifiedCompetitorCurrencyRows+' سطر مبيعات منافس بعملة غير مؤكدة؛ لم يُحتسب ضمن USD.');
+  if(operatingExpenses.unverifiedCurrencyRows)quality.push('يوجد '+operatingExpenses.unverifiedCurrencyRows+' سجل مصروف بعملة غير مؤكدة؛ لم يُحتسب ضمن USD.');
+  if(reportSummary.unweightedSalesLines)quality.push('يوجد '+reportSummary.unweightedSalesLines+' سطر مبيعات لمنتجات بلا وزن وحدة معرف؛ لا يمكن احتساب الوزن الإجمالي بدقة قبل استكمال Products.weightGrams.');
+  if(reportSummary.unclassifiedLocations)quality.push('يوجد '+reportSummary.unclassifiedLocations+' موقعًا بلا تصنيف نوع الموقع (مول/سوبرماركت/متجر/أخرى) في Locations؛ ستظهر هذه النقاط ضمن غير مصنف.');
+  if(reportSummary.unclassifiedExpenseLines)quality.push('يوجد '+reportSummary.unclassifiedExpenseLines+' بند مواد مصروفة دون تصنيف (تذوق/عينات/هدايا/عرض مستهلك)؛ تظهر كمواد غير مصنفة ولا تُضاف إلى فئة محددة قبل مراجعتها.');
+  if(!reportSummary.competitorLines)quality.push('لا توجد سجلات مبيعات منافسين خلال الفترة المحددة.');
+  if(!ads.adRecords)quality.push('لا توجد سجلات إعلانات خلال الفترة المحددة؛ أضف سجلات في مركز الإعلانات ليظهر عدد الإعلانات.');
+  if(!currentReports.length)quality.push('لا توجد تقارير ميدانية لبنانية ضمن الفترة المحددة.');
+  quality.push('تم عرض قيم المبيعات بالدولار وفق إعداد التقرير USD دون إجراء تحويل عملات على القيم الأصلية.');
+  return {
+    status:'success',country:'Lebanon',currency:'USD',periodType:periodType,dateFrom:from,dateTo:to,
+    previousDateFrom:prevFrom,previousDateTo:prevTo,summary:summary,previous:previous,comparisons:comparisons,
+    byGovernorate:reportSummary.byGovernorate,byProduct:reportSummary.byProduct,byEvent:reportSummary.byEvent,bySiteType:reportSummary.bySiteType,
+    byCampaign:reportSummary.byCampaign,topPoints:reportSummary.topPoints,
+    byCompetitorProduct:reportSummary.byCompetitorProduct,bySampleItem:reportSummary.bySampleItem,
+    adsByType:ads.byType,adsByGovernorate:ads.byGovernorate,adsByProduct:ads.byProduct,
+    adsCampaigns:ads.campaigns,adsRows:ads.rows,operatingExpenses:operatingExpenses,
+    qualityWarnings:quality,
+    qualityMetrics:{zeroPriceRows:reportSummary.zeroPriceRows,unweightedSalesLines:reportSummary.unweightedSalesLines,weightedSalesLines:reportSummary.weightedSalesLines,totalWeightKg:reportSummary.totalWeightKg,competitorLines:reportSummary.competitorLines,unverifiedCurrencyRows:reportSummary.unverifiedCurrencyRows,unverifiedExpenseCurrencyRows:operatingExpenses.unverifiedCurrencyRows,unverifiedProductPrices:unverifiedProductPrices,unclassifiedExpenseLines:reportSummary.unclassifiedExpenseLines,unclassifiedExpenseQuantity:reportSummary.unclassifiedExpenseQuantity}
+  };
+}
+// Google Slides is used as the render engine; slide geometry is 720x405 points (16:9).
+function marketingAddText_(slide,text,x,y,w,h,opts) {
+  opts=opts||{};
+  const shape=slide.insertTextBox(String(text||''),x,y,w,h);
+  const tr=shape.getText();
+  tr.getTextStyle().setFontFamily('Arial').setFontSize(opts.size||13).setForegroundColor(opts.color||'#17283B').setBold(!!opts.bold);
+  tr.getParagraphStyle().setParagraphAlignment(opts.align||SlidesApp.ParagraphAlignment.END);
+  return shape;
+}
+function marketingAddRect_(slide,x,y,w,h,color) {
+  const sh=slide.insertShape(SlidesApp.ShapeType.RECTANGLE,x,y,w,h);
+  sh.getFill().setSolidFill(color);
+  sh.getLine().setWeight(0.1);
+  return sh;
+}
+function marketingPeriodLabel_(periodType) {
+  return ({daily:'يومي',weekly:'أسبوعي',monthly:'شهري',yearly:'سنوي'})[String(periodType||'')]||'مخصص';
+}
+function marketingNewSlide_(pres,title,subtitle) {
+  const slide=pres.appendSlide(SlidesApp.PredefinedLayout.BLANK);
+  slide.getBackground().setSolidFill('#F4F6F8');
+  marketingAddRect_(slide,0,0,720,18,'#0C253B');
+  marketingAddText_(slide,title,35,27,650,38,{size:23,bold:true,color:'#0C253B'});
+  if(subtitle)marketingAddText_(slide,subtitle,35,66,650,22,{size:9,color:'#64748B'});
+  marketingAddRect_(slide,35,96,650,3,'#C6A15B');
+  marketingAddText_(slide,'HAMWI  |  تقرير تشغيلي · لبنان · USD',35,382,650,14,{size:7,color:'#64748B'});
+  return slide;
+}
+function marketingAddKpi_(slide,x,y,label,value,color,w) {
+  const width=w||150;
+  marketingAddRect_(slide,x,y,width,72,'#FFFFFF');
+  marketingAddRect_(slide,x,y,width,4,color||'#C6A15B');
+  marketingAddText_(slide,label,x+8,y+9,width-16,20,{size:9,color:'#64748B',bold:true});
+  marketingAddText_(slide,value,x+8,y+31,width-16,32,{size:18,color:'#0C253B',bold:true});
+}
+function marketingMoney_(n) { return Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' USD'; }
+function marketingChangeLabel_(n) {
+  if(n===null||n===undefined)return 'جديد · لا توجد قاعدة مقارنة';
+  const v=Number(n)||0;return (v>0?'+':'')+v.toLocaleString('en-US')+'%';
+}
+function marketingTableText_(rows,limit,valueKey) {
+  if(!rows||!rows.length)return 'لا توجد بيانات مسجلة ضمن الفترة.';
+  return rows.slice(0,limit||12).map((r,i)=>{
+    const count=r.reportCount!==undefined?'تقارير: '+r.reportCount:(r.adCount!==undefined?'إعلانات: '+r.adCount:(r.quantity!==undefined?'كمية: '+Number(r.quantity).toLocaleString('en-US'):''));
+    let amount='';
+    if(valueKey==='salesUSD')amount='مبيعات: '+marketingMoney_(r.salesUSD);
+    else if(valueKey==='spendUSD')amount='إنفاق: '+marketingMoney_(r.spendUSD);
+    const weight=Number(r.weightKg)>0?' · وزن: '+Number(r.weightKg).toLocaleString('en-US',{maximumFractionDigits:2})+' كغ':'';
+    return String(i+1)+'. '+String(r.name||'غير محدد')+'  |  '+count+(amount?'  |  '+amount:'')+weight;
+  }).join('\n');
+}
+function marketingDriveFileIdFromUrl_(url) {
+  const value = String(url || '').trim();
+  const byPath = value.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+  if (byPath) return byPath[1];
+  const byQuery = value.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return byQuery ? byQuery[1] : '';
+}
+function marketingInsertAdImage_(slide, imageUrl, x, y, width, height, caption) {
+  const fileId = marketingDriveFileIdFromUrl_(imageUrl);
+  if (!fileId) return false;
+  try {
+    const blob = DriveApp.getFileById(fileId).getBlob();
+    const image = slide.insertImage(blob, x, y, width, height);
+    image.setDescription(String(caption || 'HAMWI Ad Image'));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function buildMarketingSlides_(data,periodType) {
+  const pres=SlidesApp.create('HAMWI '+marketingPeriodLabel_(periodType)+' Report '+data.dateFrom+' to '+data.dateTo);
+  const cover=pres.getSlides()[0];
+  cover.getPageElements().forEach(e=>e.remove());
+  cover.getBackground().setSolidFill('#0C253B');
+  marketingAddRect_(cover,0,0,720,15,'#C6A15B');
+  marketingAddText_(cover,'HAMWI',52,66,610,42,{size:30,bold:true,color:'#C6A15B'});
+  marketingAddText_(cover,'تقرير الأداء التشغيلي والتسويقي',52,130,615,62,{size:27,bold:true,color:'#FFFFFF'});
+  marketingAddText_(cover,'لبنان  |  '+marketingPeriodLabel_(periodType)+'  |  '+data.dateFrom+' — '+data.dateTo,52,208,615,32,{size:14,color:'#E5E7EB'});
+  marketingAddText_(cover,'المبيعات النقدية · الترويج · التذوق · الإعلانات · الانتشار الجغرافي',52,260,615,45,{size:13,color:'#D6DEE7'});
+  marketingAddText_(cover,'عملة التقرير: USD',52,335,615,24,{size:12,bold:true,color:'#C6A15B'});
+  marketingAddText_(cover,'أُنشئ تلقائيًا من قاعدة بيانات HAMWI',52,365,615,18,{size:8,color:'#D6DEE7'});
+
+  const s=data.summary||{},c=data.comparisons||{};
+  let sl=marketingNewSlide_(pres,'الملخص التنفيذي','المؤشرات الأساسية ومقارنة الفترة السابقة');
+  marketingAddKpi_(sl,35,118,'التقارير الميدانية',String(s.reportCount||0),'#C6A15B',150);
+  marketingAddKpi_(sl,202,118,'المبيعات النقدية',marketingMoney_(s.salesUSD),'#16A36A',150);
+  marketingAddKpi_(sl,369,118,'الكميات المباعة',Number(s.salesQuantity||0).toLocaleString('en-US'),'#2E79B9',150);
+  marketingAddKpi_(sl,536,118,'عدد الإعلانات',Number(s.adCount||0).toLocaleString('en-US'),'#C06B42',150);
+  marketingAddText_(sl,'نقاط فريدة: '+(s.pointCount||0)+'  |  حملات إعلانية: '+(s.campaignCount||0)+'  |  تذوق: '+(s.tastingQuantity||0)+'  |  عينات: '+(s.sampleQuantity||0)+'  |  هدايا: '+(s.giftQuantity||0)+'  |  عرض مستهلك: '+(s.displayQuantity||0)+'  |  الوزن: '+(s.totalWeightKg===null?'غير مكتمل':Number(s.totalWeightKg||0).toLocaleString('en-US',{maximumFractionDigits:2})+' كغ'),40,208,640,48,{size:10,bold:true});
+  marketingAddText_(sl,'مقارنة الفترة السابقة ('+data.previousDateFrom+' إلى '+data.previousDateTo+')\nالمبيعات: '+marketingChangeLabel_(c.salesUSD)+'   ·   التقارير: '+marketingChangeLabel_(c.reportCount)+'   ·   الإعلانات: '+marketingChangeLabel_(c.adCount),40,252,640,72,{size:11,color:'#334155'});
+  marketingAddText_(sl,'تنبيه: جميع القيم المالية معروضة بالدولار وفق إعداد التقرير، دون تحويل تلقائي للعملات.',40,335,640,28,{size:8,color:'#64748B'});
+
+  sl=marketingNewSlide_(pres,'الانتشار الجغرافي ونوع الموقع','التوزيع حسب المحافظة وتصنيف نقاط البيع');
+  marketingAddText_(sl,'حسب المحافظة\n'+marketingTableText_(data.byGovernorate,9,'salesUSD'),42,118,308,245,{size:10});
+  marketingAddText_(sl,'حسب نوع الموقع\n'+marketingTableText_(data.bySiteType,9,'salesUSD'),370,118,308,245,{size:10});
+
+  sl=marketingNewSlide_(pres,'محصلات المنتجات','ترتيب المنتجات حسب قيمة المبيعات والكميات والوزن المتاح');
+  marketingAddText_(sl,marketingTableText_(data.byProduct,14,'salesUSD'),42,118,635,245,{size:10});
+  if(data.qualityMetrics&&data.qualityMetrics.unweightedSalesLines)marketingAddText_(sl,'ملاحظة: وزن بعض المنتجات غير متاح لعدم استكمال الوزن في Products.',42,350,635,22,{size:8,color:'#B45309'});
+
+  sl=marketingNewSlide_(pres,'المسارات والأنشطة','عدد التقارير وقيمة المبيعات حسب نوع النشاط والحملة');
+  marketingAddText_(sl,'حسب نوع النشاط\n'+marketingTableText_(data.byEvent,7,'salesUSD'),42,118,308,245,{size:10});
+  marketingAddText_(sl,'حسب الحملة / العلامة\n'+marketingTableText_(data.byCampaign,7,'salesUSD'),370,118,308,245,{size:10});
+
+  sl=marketingNewSlide_(pres,'محصلات الإعلانات','عدد الإعلانات الفعلي وسجلات التنفيذ والإنفاق المصرح به');
+  marketingAddKpi_(sl,35,118,'عدد الإعلانات',String(s.adCount||0),'#C06B42',150);
+  marketingAddKpi_(sl,202,118,'الحملات',String(s.campaignCount||0),'#C6A15B',150);
+  marketingAddKpi_(sl,369,118,'سجلات التنفيذ',String(s.adRecords||0),'#2E79B9',150);
+  marketingAddKpi_(sl,536,118,'الإنفاق',marketingMoney_(s.adSpendUSD),'#16A36A',150);
+  marketingAddText_(sl,'حسب نوع الإعلان\n'+marketingTableText_(data.adsByType,7,'spendUSD'),42,218,308,145,{size:9});
+  marketingAddText_(sl,'حسب المحافظة\n'+marketingTableText_(data.adsByGovernorate,7,'spendUSD'),370,218,308,145,{size:9});
+  marketingAddText_(sl,'الوصول: '+Number(s.reach||0).toLocaleString('en-US')+'  |  المشاهدات: '+Number(s.impressions||0).toLocaleString('en-US')+'  |  التفاعل: '+Number(s.engagement||0).toLocaleString('en-US')+'  |  النقرات: '+Number(s.clicks||0).toLocaleString('en-US'),42,365,635,14,{size:7,color:'#64748B'});
+
+  sl=marketingNewSlide_(pres,'توثيق الإعلانات المنفذة','صور الحملات والإعلانات المرفوعة في مركز الإعلانات خلال الفترة');
+  const adImages=(data.adsRows||[]).filter(a=>String(a.imageUrl||'').trim()).slice(0,4);
+  if(!adImages.length){
+    marketingAddText_(sl,'لا توجد صور إعلانات مرفوعة خلال الفترة المحددة. عند إضافة صورة إلى سجل الإعلان ستظهر هنا تلقائيًا.',42,150,635,85,{size:15,bold:true,color:'#64748B'});
+  } else {
+    const slots=[{x:38,y:116,w:304,h:108},{x:378,y:116,w:304,h:108},{x:38,y:246,w:304,h:108},{x:378,y:246,w:304,h:108}];
+    adImages.forEach((ad,i)=>{
+      const slot=slots[i];
+      marketingAddRect_(sl,slot.x,slot.y,slot.w,slot.h,'#FFFFFF');
+      const ok=marketingInsertAdImage_(sl,ad.imageUrl,slot.x+7,slot.y+7,slot.w-14,slot.h-14,ad.adName||ad.campaignName||'إعلان HAMWI');
+      if(!ok)marketingAddText_(sl,'تعذر تحميل صورة الإعلان',slot.x+12,slot.y+38,slot.w-24,28,{size:10,color:'#B91C1C'});
+      marketingAddText_(sl,String(ad.adName||ad.campaignName||'إعلان')+' · '+String(ad.adDate||''),slot.x,slot.y+slot.h+3,slot.w,16,{size:8,color:'#334155'});
+    });
+  }
+
+  sl=marketingNewSlide_(pres,'المبيعات المنافسة والعينات','عرض مبيعات المنافس منفصلة عن مواد التذوق والعينات');
+  marketingAddKpi_(sl,42,118,'مبيعات المنافس',marketingMoney_(s.competitorSalesUSD),'#C06B42',190);
+  marketingAddKpi_(sl,265,118,'كمية المنافس',Number(s.competitorSalesQuantity||0).toLocaleString('en-US'),'#2E79B9',190);
+  marketingAddKpi_(sl,488,118,'التذوق + العينات + الهدايا',Number((s.tastingQuantity||0)+(s.sampleQuantity||0)+(s.giftQuantity||0)).toLocaleString('en-US'),'#16A36A',190);
+  marketingAddText_(sl,'منتجات المنافس\n'+marketingTableText_(data.byCompetitorProduct,7,'salesUSD'),42,218,308,145,{size:9});
+  marketingAddText_(sl,'تصنيف المواد المصروفة\nتذوق: '+(s.tastingQuantity||0)+'  |  عينات: '+(s.sampleQuantity||0)+'  |  هدايا: '+(s.giftQuantity||0)+'  |  عرض مستهلك: '+(s.displayQuantity||0)+'  |  غير مصنف: '+(s.unclassifiedExpenseQuantity||0)+'\n\n'+marketingTableText_(data.bySampleItem,6,''),370,218,308,145,{size:8});
+
+  sl=marketingNewSlide_(pres,'المصاريف التشغيلية','المصاريف المعتمدة منفصلة عن المسودات والمرفوضات');
+  const ex=data.operatingExpenses||{};
+  marketingAddKpi_(sl,42,128,'مصاريف معتمدة',marketingMoney_(ex.approvedUSD),'#16A36A',190);
+  marketingAddKpi_(sl,265,128,'مصاريف مسودة',marketingMoney_(ex.draftUSD),'#C6A15B',190);
+  marketingAddKpi_(sl,488,128,'مصاريف مرفوضة',marketingMoney_(ex.rejectedUSD),'#C06B42',190);
+  marketingAddText_(sl,'عدد السجلات المعتمدة: '+(ex.approvedCount||0)+'  |  المسودات: '+(ex.draftCount||0)+'  |  المرفوضة: '+(ex.rejectedCount||0),42,235,635,38,{size:12,bold:true});
+  marketingAddText_(sl,'لا تُجمع مواد التذوق والهدايا مع المصاريف النقدية التشغيلية في هذا المؤشر.',42,292,635,35,{size:9,color:'#64748B'});
+
+  sl=marketingNewSlide_(pres,'أعلى نقاط الأداء','أعلى النقاط حسب المبيعات النقدية المسجلة');
+  marketingAddText_(sl,marketingTableText_(data.topPoints,14,'salesUSD'),42,118,635,245,{size:10});
+
+  sl=marketingNewSlide_(pres,'جودة البيانات والتنبيهات','ملاحظات يجب مراجعتها قبل اعتماد التقرير');
+  marketingAddText_(sl,(data.qualityWarnings||[]).map((x,i)=>(i+1)+'. '+x).join('\n'),42,118,635,235,{size:10});
+  marketingAddText_(sl,'ملاحظة وزن: لا يظهر إجمالي الوزن بالكيلو إلا بعد إدخال وزن الوحدة (weightGrams) للمنتجات في ورقة Products.',42,345,635,28,{size:8,color:'#64748B'});
+  pres.saveAndClose();
+  return pres.getId();
+}
+function generateMarketingPptx_(payload,emp) {
+  marketingRequireManager_(emp);const data=getMarketingReportData_(payload,emp);const slideId=buildMarketingSlides_(data,payload.periodType||'custom');
+  const exportUrl='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(slideId)+'/export?mimeType='+encodeURIComponent('application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  const response=UrlFetchApp.fetch(exportUrl,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},muteHttpExceptions:true});
+  if(response.getResponseCode()!==200){try{DriveApp.getFileById(slideId).setTrashed(true);}catch(e){}throw new Error('تعذر تصدير PowerPoint من Google Slides: '+response.getResponseCode());}
+  const name='HAMWI_Report_Lebanon_'+data.dateFrom+'_'+data.dateTo+'.pptx';const file=DriveApp.createFile(response.getBlob().setName(name));
+  try{if(emp.username&&String(emp.username).indexOf('@')>0)file.addViewer(String(emp.username));}catch(e){}
+  try{DriveApp.getFileById(slideId).setTrashed(true);}catch(e){}
+  return {status:'success',fileId:file.getId(),fileName:name,downloadUrl:'https://drive.google.com/uc?export=download&id='+file.getId(),currency:'USD',slides:11};
+}
+
+
+// ===== v6 Executive Report compatibility layer (retained alongside Ads/Reporting Center) =====
+function generateExecutiveGoogleSlides_(payload, emp) {
+  payload = payload || {};
+  const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'manager') {
+    throw new Error('توليد عرض Google Slides متاح فقط لحسابات admin و manager');
+  }
+
+  const templateId = String(
+    payload.templateId ||
+    PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_TEMPLATE_ID') ||
+    '1TdTo7XUHadcNFsFkoHLm5a_lIJonZZFeHagiW0kheSI'
+  ).trim();
+
+  if (!templateId) {
+    throw new Error('معرّف قالب Google Slides غير محدد');
+  }
+
+  const targetFolderId = String(
+    payload.targetFolderId ||
+    PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_FOLDER_ID') ||
+    ''
+  ).trim();
+
+  const sections = Array.isArray(payload.sections) && payload.sections.length
+    ? payload.sections
+    : ['cover', 'kpis', 'geo', 'revenue', 'weights', 'tables', 'efficiency', 'insights'];
+
+  function hasSec(name) {
+    return sections.indexOf(name) !== -1;
+  }
+
+  const d = payload.slideData || {};
+  const title = String(
+    d.presentationTitle ||
+    `تقرير الترويج - ${d.periodLabel || 'فترة محددة'}`
+  );
+
+  const templateFile = DriveApp.getFileById(templateId);
+  const copiedFile = targetFolderId
+    ? templateFile.makeCopy(title, DriveApp.getFolderById(targetFolderId))
+    : templateFile.makeCopy(title);
+
+  const presentationId = copiedFile.getId();
+  const deck = SlidesApp.openById(presentationId);
+  const slides = deck.getSlides();
+
+  function setShapeText(slideIdx, shapeIdx, newText) {
+    if (newText === undefined || newText === null) return;
+    const slide = slides[slideIdx];
+    if (!slide) return;
+    const shapes = slide.getShapes();
+    if (shapes[shapeIdx] && shapes[shapeIdx].getText) {
+      shapes[shapeIdx].getText().setText(String(newText));
+    }
+  }
+
+  // تعبئة الجداول مع تفريغ/تنظيف الصفوف الزائدة إذا كانت البيانات أقل من صفوف القالب
+  function fillTableRows(slideIdx, tableIdx, rows) {
+    if (!Array.isArray(rows)) return;
+    const slide = slides[slideIdx];
+    if (!slide) return;
+    const tables = slide.getTables();
+    const table = tables[tableIdx || 0];
+    if (!table) return;
+
+    const totalRows = table.getNumRows();
+    const numCols = table.getNumColumns();
+
+    for (let r = 1; r < totalRows; r++) {
+      const dataRow = rows[r - 1];
+      for (let c = 0; c < numCols; c++) {
+        const val = dataRow && dataRow[c] !== undefined ? String(dataRow[c]) : '';
+        table.getCell(r, c).getText().setText(val);
+      }
+    }
+  }
+
+  // حذف شرائح محددة إذا طُلب حذفها صراحة عبر payload.removeSlideIndexes
+  if (Array.isArray(payload.removeSlideIndexes) && payload.removeSlideIndexes.length) {
+    const sortedRemove = payload.removeSlideIndexes
+      .map(Number)
+      .filter(idx => idx >= 0 && idx < slides.length)
+      .sort((a, b) => b - a);
+    sortedRemove.forEach(idx => {
+      try { slides[idx].remove(); } catch (e) {}
+    });
+  }
+
+  if (hasSec('cover')) {
+    if (d.s1Title) setShapeText(0, 3, d.s1Title);
+    if (d.s1Subtitle) setShapeText(0, 4, d.s1Subtitle);
+  }
+
+  if (hasSec('kpis')) {
+    if (d.s2Title) setShapeText(1, 6, d.s2Title);
+    if (d.totalPoints !== undefined) setShapeText(1, 9, String(d.totalPoints));
+    if (d.totalSalesNum !== undefined) setShapeText(1, 11, String(d.totalSalesNum));
+    if (d.totalWeightNum !== undefined) setShapeText(1, 13, String(d.totalWeightNum));
+    if (d.tastingCupsNum !== undefined) setShapeText(1, 15, String(d.tastingCupsNum));
+    if (d.tastingExtra1 !== undefined) setShapeText(1, 17, String(d.tastingExtra1));
+    if (d.tastingExtra2 !== undefined) setShapeText(1, 18, String(d.tastingExtra2));
+  }
+
+  if (hasSec('geo')) {
+    if (d.s3TotalText) setShapeText(2, 6, d.s3TotalText);
+    if (Array.isArray(d.s3GovItems)) {
+      d.s3GovItems.forEach(function(item) {
+        if (!item) return;
+        if (item.nameShape !== undefined && item.name !== undefined) setShapeText(2, item.nameShape, item.name);
+        if (item.countShape !== undefined && item.count !== undefined) setShapeText(2, item.countShape, String(item.count));
+      });
+    }
+  }
+
+  if (hasSec('revenue')) {
+    if (d.s4TotalText) setShapeText(3, 4, d.s4TotalText);
+    if (d.mallsSalesText) setShapeText(3, 8, d.mallsSalesText);
+    if (d.indirectSalesText) setShapeText(3, 10, d.indirectSalesText);
+    if (Array.isArray(d.s4CampaignAmounts)) {
+      d.s4CampaignAmounts.forEach(function(pair) {
+        if (Array.isArray(pair) && pair.length >= 2) setShapeText(3, pair[0], pair[1]);
+      });
+    }
+  }
+
+  if (hasSec('weights')) {
+    if (d.s5TotalWeightText) setShapeText(4, 8, d.s5TotalWeightText);
+    if (d.s5WeightHeading) setShapeText(4, 11, d.s5WeightHeading);
+    if (Array.isArray(d.s5WeightItems)) {
+      d.s5WeightItems.forEach(function(pair) {
+        if (Array.isArray(pair) && pair.length >= 2) setShapeText(4, pair[0], pair[1]);
+      });
+    }
+  }
+
+  if (hasSec('tables')) {
+    if (d.s6CountText) setShapeText(5, 1, d.s6CountText);
+    if (Array.isArray(d.s6TableRows)) fillTableRows(5, 0, d.s6TableRows);
+
+    if (d.s7CountText) setShapeText(6, 3, d.s7CountText);
+    if (Array.isArray(d.s7TableRows)) fillTableRows(6, 0, d.s7TableRows);
+  }
+
+  if (hasSec('efficiency')) {
+    if (d.s8CityRatio !== undefined) setShapeText(7, 11, String(d.s8CityRatio));
+    if (d.s8HamwiRatio !== undefined) setShapeText(7, 13, String(d.s8HamwiRatio));
+    if (d.s8CityCupsPerKg !== undefined) setShapeText(7, 15, String(d.s8CityCupsPerKg));
+    if (d.s8HamwiCupsPerKg !== undefined) setShapeText(7, 17, String(d.s8HamwiCupsPerKg));
+  }
+
+  if (hasSec('insights')) {
+    if (d.summary1 !== undefined) setShapeText(8, 6, d.summary1);
+    if (d.summary2 !== undefined) setShapeText(8, 7, d.summary2);
+    if (d.summary3 !== undefined) setShapeText(8, 8, d.summary3);
+    if (d.summary4 !== undefined) setShapeText(8, 9, d.summary4);
+  }
+
+  if (hasSec('brand_slide') && Array.isArray(d.brandSummaryRows) && d.brandSummaryRows.length > 0) {
+    const bSlide = deck.appendSlide(SlidesApp.PredefinedLayout.BLANK);
+    const titleBox = bSlide.insertShape(SlidesApp.ShapeType.TEXT_BOX, 30, 20, 660, 40);
+    titleBox.getText().setText(String(d.brandSummaryTitle || 'ملخص الحملات والبراندات'));
+
+    const headers = ['الحملة / البراند', 'المبيعات النقدية', 'الوزن (كغ)', 'التذوق', 'متوسط البيع / كغ تذوق'];
+    const numRows = Math.min(d.brandSummaryRows.length + 1, 12);
+    const tbl = bSlide.insertTable(numRows, headers.length, 30, 75, 660, 260);
+    for (let c = 0; c < headers.length; c++) {
+      tbl.getCell(0, c).getText().setText(headers[c]);
+    }
+    for (let r = 1; r < numRows; r++) {
+      const row = d.brandSummaryRows[r - 1] || [];
+      for (let c = 0; c < headers.length; c++) {
+        tbl.getCell(r, c).getText().setText(String(row[c] !== undefined ? row[c] : ''));
+      }
+    }
+  }
+
+  deck.saveAndClose();
+
+  return {
+    status: 'success',
+    presentationId: presentationId,
+    presentationUrl: copiedFile.getUrl(),
+    title: copiedFile.getName(),
+    updatedSections: sections
+  };
+}
+
+function getExecutiveReportData(userId, userRole, userName, params) {
+  params = params || {};
+  const role = String(userRole || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'manager') throw new Error('التقرير التنفيذي متاح للمدير والإداري فقط.');
+  ensureMarketingSchema_();
+  const uid = String(userId || '').trim();
+  const all = getReports(uid, role, userName || '', 'all');
+  // التقارير التشغيلية في هذا الموقع مخصصة للبنان؛ نستبعد السجلات المعروفة من سوريا.
+  const reports = (Array.isArray(all) ? all : []).filter(marketingIsLebanonReport_);
+
+  let productsMeta = {};
+  try {
+    const db = getInitialData(false);
+    if (db && db.products) productsMeta = db.products;
+  } catch (e) {}
+
+  const liveCurrency = getReportSettingsCurrency_();
+
+  return {
+    status: 'success',
+    country: 'Lebanon',
+    currency: liveCurrency,
+    periodType: String(params.periodType || 'daily'),
+    startDate: String(params.startDate || ''),
+    endDate: String(params.endDate || ''),
+    reports: reports,
+    productsMeta: productsMeta
+  };
+}
+
+
+function getReportSettingsCurrency_() {
+  try {
+    const sh = (typeof aSheet !== 'undefined' && aSheet && typeof aSheet.getSheetByName === 'function')
+      ? aSheet.getSheetByName(HAMWI_REPORT_SETTINGS_SHEET_ || 'ReportSettings')
+      : null;
+    if (!sh || sh.getLastRow() < 2) return 'USD';
+    const lastCol = Math.max(2, Math.min(5, sh.getLastColumn()));
+    const rows = sh.getRange(2, 1, sh.getLastRow(), lastCol).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const key = String((rows[i] && rows[i][0]) || '').trim().toLowerCase();
+      // يدعم مفتاح currency أو «العملة»
+      if (key === 'currency' || key === 'العملة' || key === 'currencysymbol' || key === 'currency_symbol') {
+        const val = String((rows[i] && rows[i][1]) || '').trim();
+        if (val) return val;
+      }
+    }
+    // صفوف key/value بأسماء أعمدة مختلفة في الصف الأول
+    try {
+      const headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim().toLowerCase());
+      const keyIdx = Math.max(0, headers.indexOf('key') >= 0 ? headers.indexOf('key') : headers.indexOf('setting'));
+      const valIdx = headers.indexOf('value') >= 0 ? headers.indexOf('value') : 1;
+      for (let i = 0; i < rows.length; i++) {
+        const key = String((rows[i] && rows[i][keyIdx]) || '').trim().toLowerCase();
+        if (key === 'currency' || key === 'العملة') {
+          const val = String((rows[i] && rows[i][valIdx]) || '').trim();
+          if (val) return val;
+        }
+      }
+    } catch (e2) {}
+  } catch (e) {}
+  return 'USD';
+}
+
+
+function normalizeCurrencyCode_(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'USD';
+  const up = s.toUpperCase();
+  const map = {
+    'USD': 'USD', '$': 'USD', 'US$': 'USD', 'دولار': 'USD', 'دولار أمريكي': 'USD', 'دولار امريكي': 'USD',
+    'SYP': 'SYP', 'ل.س': 'SYP', 'ليرة سورية': 'SYP',
+    'LBP': 'LBP', 'ل.ل': 'LBP', 'ليرة لبنانية': 'LBP',
+    'EUR': 'EUR', '€': 'EUR', 'يورو': 'EUR',
+    'GBP': 'GBP', '£': 'GBP', 'جنيه إسترليني': 'GBP', 'جنيه استرليني': 'GBP',
+    'SAR': 'SAR', 'ر.س': 'SAR', 'ريال سعودي': 'SAR',
+    'AED': 'AED', 'د.إ': 'AED', 'درهم إماراتي': 'AED', 'درهم اماراتي': 'AED',
+    'IQD': 'IQD', 'د.ع': 'IQD', 'دينار عراقي': 'IQD',
+    'JOD': 'JOD', 'د.أ': 'JOD', 'دينار أردني': 'JOD', 'دينار اردني': 'JOD',
+    'TRY': 'TRY', '₺': 'TRY', 'ليرة تركية': 'TRY',
+    'EGP': 'EGP', 'ج.م': 'EGP', 'جنيه مصري': 'EGP',
+    'KWD': 'KWD', 'د.ك': 'KWD', 'دينار كويتي': 'KWD',
+    'QAR': 'QAR', 'ر.ق': 'QAR', 'ريال قطري': 'QAR',
+    'BHD': 'BHD', 'د.ب': 'BHD', 'دينار بحريني': 'BHD',
+    'OMR': 'OMR', 'ر.ع': 'OMR', 'ريال عماني': 'OMR',
+    'MAD': 'MAD', 'د.م.': 'MAD', 'درهم مغربي': 'MAD',
+    'TND': 'TND', 'د.ت': 'TND', 'دينار تونسي': 'TND',
+    'DZD': 'DZD', 'د.ج': 'DZD', 'دينار جزائري': 'DZD',
+    'LYD': 'LYD', 'د.ل': 'LYD', 'دينار ليبي': 'LYD',
+    'JPY': 'JPY', '¥': 'JPY', 'ين ياباني': 'JPY',
+    'CNY': 'CNY', 'يوان صيني': 'CNY',
+    'CHF': 'CHF', 'فرنك سويسري': 'CHF',
+    'CAD': 'CAD', 'دولار كندي': 'CAD',
+    'AUD': 'AUD', 'دولار أسترالي': 'AUD', 'دولار استرالي': 'AUD',
+    'INR': 'INR', '₹': 'INR', 'روبية هندية': 'INR',
+    'RUB': 'RUB', '₽': 'RUB', 'روبل روسي': 'RUB'
+  };
+  return map[up] || map[s] || s;
 }

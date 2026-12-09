@@ -163,7 +163,7 @@ async function handleDashboardPage() {
             let dy = (v.key === 'بيروت' || v.key === 'جبل لبنان') ? -18 : -13;
             if (v.y < 30) dy = -13; 
             const labelY = v.y + dy;
-            return `<circle class="gov-dot" cx="${v.x}" cy="${v.y}" r="${r}" fill="${value ? ramp(t) : '#cbd5e1'}" opacity="${value ? .95 : .5}"><title>${v.key}: ${value ? fmtShort(value) + ' ليرة' : 'لا مبيعات في الفترة'}</title></circle>
+            return `<circle class="gov-dot" cx="${v.x}" cy="${v.y}" r="${r}" fill="${value ? ramp(t) : '#cbd5e1'}" opacity="${value ? .95 : .5}"><title>${v.key}: ${value ? fmtShort(value) + ' ' + ((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol() : '$') : 'لا مبيعات في الفترة'}</title></circle>
             <text class="gov-label" x="${v.x}" y="${labelY}" text-anchor="middle">${v.key}</text>
             ${value ? `<text class="gov-value" x="${v.x}" y="${labelY + 14}" text-anchor="middle">${fmtShort(value)}</text>` : ''}`;
         }).join('');
@@ -1039,3 +1039,7 @@ ${dots}
 
 // V58: تسجيل شاشة التحليلات في موجه الـ SPA.
 if (typeof registerView === 'function') registerView('dashboard', handleDashboardPage);
+
+window.addEventListener('hamwiCurrencyChanged', () => {
+  try { if (typeof refreshDashboard === 'function') refreshDashboard({ force: false }); } catch (e) {}
+});

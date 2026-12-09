@@ -117,7 +117,7 @@ const prPrintedAt = document.getElementById('prPrintedAt');
         return m ? `${m[3]}/${m[2]}/${m[1]}` : (dateKey || '—');
     };
 
-    const money = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    const money = (n) => (typeof formatMoneyWithCurrency === 'function') ? formatMoneyWithCurrency(n, { minFrac: 0, maxFrac: 2 }) : ((Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ' + ((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol() : '$'));
 
     // يحوّل ISO القادم من Google Sheets إلى تاريخ/وقت محلي مقروء.
     function formatStamp(iso) {
@@ -715,8 +715,8 @@ async function submitHandler(e) {
             <tbody>${itemsHtml}</tbody>
         </table>
         <div class="exp-print-total-row">
-            <span class="exp-print-total-label">الإجمالي</span>
-            <span class="exp-print-total-words">${esc2(amountInArabicWords(total))} $</span>
+            <span class="exp-print-total-label">الإجمالي (${esc2((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol() : '$')})</span>
+            <span class="exp-print-total-words">${esc2(amountInArabicWords(total))} ${esc2((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol() : '$')}</span>
             <span class="exp-print-total-value">${esc2(money(total))}</span></br>
             </div>
             <div class="exp-print-total-row">
@@ -840,3 +840,17 @@ async function submitHandler(e) {
 }
 
 if (typeof registerView === 'function') registerView('expenses', handleExpensesPage);
+
+
+window.addEventListener('hamwiCurrencyChanged', function(ev) {
+  try {
+    if (typeof applyCurrencyToDom === 'function') applyCurrencyToDom(ev && ev.detail && ev.detail.symbol);
+    if (typeof updateTotals === 'function') updateTotals();
+    if (typeof loadExpensesList === 'function') loadExpensesList();
+  } catch (e) {}
+});
+window.addEventListener('spaViewRevisited', function(ev) {
+  if (ev && ev.detail && ev.detail.route === 'expenses' && typeof refreshCurrencyFromReportSettings === 'function') {
+    refreshCurrencyFromReportSettings();
+  }
+});

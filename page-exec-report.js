@@ -128,6 +128,20 @@ function getPeriodRange(periodType, dailyDate, weeklyStart, monthlyVal) {
     };
 }
 
+function normalizeCampaignName_(rawCampaign, salesList) {
+    const raw = String(rawCampaign || '').trim();
+    const compact = raw.replace(/\s+/g, ' ').replace(/[إأآا]/g, 'ا').replace(/ى/g, 'ي').toLowerCase();
+    const hasIcedProduct = Array.isArray(salesList) && salesList.some(s => {
+        const p = String((s && s.product) || '').replace(/[إأآا]/g, 'ا').replace(/ى/g, 'ي').toLowerCase();
+        return /ايس كوفي|ice coffee|iced coffee|ايس/.test(p);
+    });
+    if (/ايس كوفي|ice coffee|iced coffee/.test(compact) || (!raw && hasIcedProduct) || (/ايس/.test(compact) && hasIcedProduct)) {
+        return 'آيس كوفي';
+    }
+    if (!raw) return 'غير محدد';
+    return raw.replace(/\s+/g, ' ');
+}
+
 function aggregateExecutiveMetrics(allReports, options) {
     const { periodType, dailyDate, weeklyStart, monthlyVal, campaignFilter, govFilter, approvalFilter } = options;
     const period = getPeriodRange(periodType, dailyDate, weeklyStart, monthlyVal);
@@ -135,7 +149,7 @@ function aggregateExecutiveMetrics(allReports, options) {
     const filtered = (Array.isArray(allReports) ? allReports : []).filter(r => {
         const rDate = normalizeDateIso(r.date || r.reportDate || r.createdAt);
         if (!rDate || rDate < period.start || rDate > period.end) return false;
-        if (campaignFilter && String(r.campaign || '').trim() !== campaignFilter) return false;
+        if (campaignFilter && normalizeCampaignName_(r.campaign, r.sales) !== normalizeCampaignName_(campaignFilter, r.sales)) return false;
         if (govFilter && String(r.governorate || '').trim() !== govFilter) return false;
         if (approvalFilter === 'approved') {
             const st = String(r.approvalStatus || '').trim().toLowerCase();
@@ -165,7 +179,7 @@ function aggregateExecutiveMetrics(allReports, options) {
     filtered.forEach(r => {
         const gov = String(r.governorate || 'غير محدد').trim();
         const market = String(r.market || r.region || 'نقطة ترويج').trim();
-        const campaign = String(r.campaign || 'غير محدد').trim();
+        const campaign = normalizeCampaignName_(r.campaign, r.sales);
         const coordinator = String(r.coordinator || r.createdByName || '-').trim();
         const eventType = String(r.event || '').trim();
         const isMall = /مول|mall/i.test(market) || /مول|mall/i.test(eventType);
@@ -326,6 +340,13 @@ function aggregateExecutiveMetrics(allReports, options) {
         campaignFieldRev,
         tastingByCampaign,
         brandMetrics,
+        icedCoffee: {
+            revenue: Number(campaignRevenue['آيس كوفي'] || 0),
+            weightKg: Number(campaignWeight['آيس كوفي'] || 0),
+            mallsRevenue: Number(campaignMallsRev['آيس كوفي'] || 0),
+            fieldRevenue: Number(campaignFieldRev['آيس كوفي'] || 0),
+            tastingUnits: Number(tastingByCampaign['آيس كوفي'] || 0)
+        },
         allPoints,
         mallPoints,
         fieldPoints,
@@ -812,7 +833,10 @@ function renderExecPreview() {
     const wtEl = document.getElementById('execKpiWeight');
     const tstEl = document.getElementById('execKpiTasting');
     if (ptsEl) ptsEl.textContent = String(metrics.totalPoints);
-    if (cashEl) cashEl.textContent = Math.round(metrics.totalCashSales).toLocaleString();
+    const activeCurSym = (typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol(execState.lastData || execState) : '$';
+    const cashLblEl = document.getElementById('execKpiCashLabel');
+    if (cashLblEl) cashLblEl.innerHTML = `محصلة البيع كاش (${activeCurSym})`;
+    if (cashEl) cashEl.textContent = `${Math.round(metrics.totalCashSales).toLocaleString()} ${activeCurSym}`;
     if (wtEl) wtEl.textContent = `${metrics.totalWeightKg.toFixed(1)} كغ`;
     if (tstEl) tstEl.textContent = String(Math.round(metrics.tastingCups));
 
@@ -942,7 +966,7 @@ function bindExecDelegationOnce() {
             return;
         }
 
-                const slidesBtn = ev.target.closest('#execGenerateSlidesBtn');
+                        const slidesBtn = ev.target.closest('#execGenerateSlidesBtn');
         if (slidesBtn) {
             ev.preventDefault();
             const statusEl = document.getElementById('execStatusMsg');
@@ -951,9 +975,9 @@ function bindExecDelegationOnce() {
             slidesBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ إنشاء Google Slides...';
             try {
                 if (!execState.cachedReports.length) await fetchExecReports(false);
-                const opts = collectExecOptions();
                 const metrics = renderExecPreview();
                 const templateIdInput = (document.getElementById('execSlidesTemplateId')?.value || '').trim();
+                const checkedSections = Array.from(document.querySelectorAll('.exec-slide-sec-cb:checked')).map(cb => cb.value);
 
                 const govOrder = [
                     { label: 'المولات', count: metrics.mallPoints.length, nameShape: 9, countShape: 10 },
@@ -964,10 +988,13 @@ function bindExecDelegationOnce() {
                     { label: 'السويداء', count: metrics.govCounts['السويداء'] || 0, nameShape: 24, countShape: 25 }
                 ];
 
-                const citySales = Number((metrics.campaignRevenue && metrics.campaignRevenue['سيتي كافيه']) || 0);
-                const hamwiSales = Number((metrics.campaignRevenue && metrics.campaignRevenue['بن الحموي']) || 0);
-                const cityKg = Number((metrics.campaignWeight && metrics.campaignWeight['سيتي كافيه']) || 0);
-                const hamwiKg = Number((metrics.campaignWeight && metrics.campaignWeight['بن الحموي']) || 0);
+                const revMap = metrics.campaignRevenue || {};
+                const wtMap = metrics.campaignWeight || {};
+                const mallsMap = metrics.campaignMallsRev || {};
+                const fieldMap = metrics.campaignFieldRev || {};
+
+                const cityKg = Number(wtMap['سيتي كافيه'] || 0);
+                const hamwiKg = Number(wtMap['بن الحموي'] || 0);
                 const totalCash = Math.round(metrics.totalCashSales || 0);
                 const totalKgRounded = Math.round(metrics.totalWeightKg || 0);
                 const mallsRevRounded = Math.round(metrics.mallsRevenue || 0);
@@ -978,7 +1005,7 @@ function bindExecDelegationOnce() {
                     `${pt.market} (${pt.gov})`,
                     pt.campaign,
                     pt.coordinator,
-                    `${Math.round(pt.sales).toLocaleString()} ل.س`
+                    `${Math.round(pt.sales).toLocaleString()} ${__cSym}`
                 ]);
 
                 const s7Rows = metrics.fieldPoints.slice(0, 7).map(pt => {
@@ -990,11 +1017,20 @@ function bindExecDelegationOnce() {
                         `${pt.market} (${pt.gov})`,
                         pt.campaign,
                         pt.coordinator,
-                        `${Math.round(pt.sales).toLocaleString()} ل.س`
+                        `${Math.round(pt.sales).toLocaleString()} ${__cSym}`
                     ];
                 });
 
+                const brandSummaryRows = (metrics.brandMetrics || []).map(b => [
+                    b.brand,
+                    `${Math.round(b.revenue).toLocaleString()} ${__cSym}`,
+                    `${Number(b.weightKg || 0).toFixed(2)} كغ`,
+                    `${Math.round(b.tastingUnits || 0).toLocaleString()}`,
+                    b.salesPerTastingKg ? `${Math.round(b.salesPerTastingKg).toLocaleString()} ${__cSym}` : '-'
+                ]);
+
                 const slideData = {
+                    const __cSym = (typeof getAppCurrencySymbol === "function") ? getAppCurrencySymbol(execState.lastData || execState) : "$";
                     presentationTitle: `${metrics.period.reportTitle} (${metrics.period.shortDateLabel})`,
                     periodLabel: metrics.period.label,
                     s1Title: `${metrics.period.reportTitle} – سوريا`,
@@ -1016,26 +1052,26 @@ function bindExecDelegationOnce() {
                         count: g.count
                     })),
 
-                    s4TotalText: `الإجمالي: ${totalCash.toLocaleString()} ل.س`,
-                    mallsSalesText: `${mallsRevRounded.toLocaleString()} ل.س`,
-                    indirectSalesText: `${indirectRevRounded.toLocaleString()} ل.س`,
+                    s4TotalText: `الإجمالي: ${totalCash.toLocaleString()} ${__cSym}`,
+                    mallsSalesText: `${mallsRevRounded.toLocaleString()} ${__cSym}`,
+                    indirectSalesText: `${indirectRevRounded.toLocaleString()} ${__cSym}`,
                     s4CampaignAmounts: [
-                        [14, `${Math.round((metrics.campaignMallsRev && metrics.campaignMallsRev['بن الحموي']) || 0).toLocaleString()} ل.س`],
-                        [16, `${Math.round((metrics.campaignMallsRev && metrics.campaignMallsRev['سيتي كافيه']) || 0).toLocaleString()} ل.س`],
-                        [18, `${Math.round((metrics.campaignMallsRev && metrics.campaignMallsRev['قهوة عربية']) || 0).toLocaleString()} ل.س`],
-                        [20, `${Math.round((metrics.campaignMallsRev && metrics.campaignMallsRev['أونو']) || 0).toLocaleString()} ل.س`],
-                        [22, `${Math.round((metrics.campaignFieldRev && metrics.campaignFieldRev['سيتي كافيه']) || 0).toLocaleString()} ل.س`],
-                        [23, `${Math.round((metrics.campaignFieldRev && metrics.campaignFieldRev['قهوة عربية']) || 0).toLocaleString()} ل.س`],
-                        [24, `${Math.round((metrics.campaignFieldRev && metrics.campaignFieldRev['أونو']) || 0).toLocaleString()} ل.س`]
+                        [14, `${Math.round(mallsMap['بن الحموي'] || 0).toLocaleString()} ${__cSym}`],
+                        [16, `${Math.round(mallsMap['سيتي كافيه'] || 0).toLocaleString()} ${__cSym}`],
+                        [18, `${Math.round(mallsMap['قهوة عربية'] || 0).toLocaleString()} ${__cSym}`],
+                        [20, `${Math.round(mallsMap['أونو'] || 0).toLocaleString()} ${__cSym}`],
+                        [22, `${Math.round(fieldMap['سيتي كافيه'] || 0).toLocaleString()} ${__cSym}`],
+                        [23, `${Math.round(fieldMap['قهوة عربية'] || 0).toLocaleString()} ${__cSym}`],
+                        [24, `${Math.round(fieldMap['أونو'] || 0).toLocaleString()} ${__cSym}`]
                     ],
 
                     s5TotalWeightText: `إجمالي الوزن : ${totalKgRounded.toLocaleString()} كغ`,
                     s5WeightHeading: `محصلة البيع )كغ( (${totalKgRounded.toLocaleString()} كغ)`,
                     s5WeightItems: [
-                        [13, `${Math.round(metrics.campaignWeight['بن الحموي'] || 0)} كغ`],
-                        [15, `${Math.round(metrics.campaignWeight['سيتي كافيه'] || 0)} كغ`],
-                        [17, `${Math.round(metrics.campaignWeight['قهوة عربية'] || 0)} كغ`],
-                        [19, `${Math.round(metrics.campaignWeight['أونو'] || 0)} كغ`],
+                        [13, `${Math.round(wtMap['بن الحموي'] || 0)} كغ`],
+                        [15, `${Math.round(wtMap['سيتي كافيه'] || 0)} كغ`],
+                        [17, `${Math.round(wtMap['قهوة عربية'] || 0)} كغ`],
+                        [19, `${Math.round(wtMap['أونو'] || 0)} كغ`],
                         [21, `${Math.round(metrics.tastingCups || 0).toLocaleString()} كاسة`],
                         [23, `${Number(metrics.tastingWeightKg || 0).toFixed(1)} كغ`],
                         [25, `${Math.round(metrics.tastingSachets || 0)} ظرف`]
@@ -1055,7 +1091,10 @@ function bindExecDelegationOnce() {
                     summary1: (metrics.insights[0] && `${metrics.insights[0].title}: ${metrics.insights[0].text}`) || '',
                     summary2: (metrics.insights[1] && `${metrics.insights[1].title}: ${metrics.insights[1].text}`) || '',
                     summary3: (metrics.insights[2] && `${metrics.insights[2].title}: ${metrics.insights[2].text}`) || '',
-                    summary4: (metrics.insights[3] && `${metrics.insights[3].title}: ${metrics.insights[3].text}`) || ''
+                    summary4: (metrics.insights[3] && `${metrics.insights[3].title}: ${metrics.insights[3].text}`) || '',
+
+                    brandSummaryTitle: `ملخص الحملات والبراندات (${metrics.period.shortDateLabel}) — محصلة الآيس كوفي: ${Math.round(revMap['آيس كوفي'] || 0).toLocaleString()} ${__cSym}`,
+                    brandSummaryRows: brandSummaryRows
                 };
 
                 if (typeof apiPost !== 'function') {
@@ -1064,6 +1103,7 @@ function bindExecDelegationOnce() {
 
                 const res = await apiPost('generateExecutiveGoogleSlides', {
                     templateId: templateIdInput || undefined,
+                    sections: checkedSections,
                     slideData
                 });
 
@@ -1160,3 +1200,18 @@ async function handleExecReportPage() {
 if (typeof registerView === 'function') {
     registerView('exec-report', handleExecReportPage);
 }
+
+
+window.addEventListener('hamwiCurrencyChanged', function(ev) {
+  try {
+    if (typeof applyCurrencyToDom === 'function') applyCurrencyToDom(ev && ev.detail && ev.detail.symbol);
+    if (typeof execState !== 'undefined' && execState && execState.lastData) {
+      if (typeof renderExecutiveDashboard === 'function') renderExecutiveDashboard();
+    }
+  } catch (e) {}
+});
+window.addEventListener('spaViewRevisited', function(ev) {
+  if (ev && ev.detail && ev.detail.route === 'exec-report' && typeof refreshCurrencyFromReportSettings === 'function') {
+    refreshCurrencyFromReportSettings();
+  }
+});
