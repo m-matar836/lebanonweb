@@ -2291,3 +2291,89 @@ tbody tr td[colspan]::before {
 }
 
 .complaints-back:hover { text-decoration: underline; }
+
+/* ===== مركز التقارير التنفيذية — تصميم فاخر ===== */
+.exec-hero .page-hero-icon {
+  background: linear-gradient(135deg, #6B1E2A, #C4A35A);
+  color: #fff;
+}
+.exec-period-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+.exec-period-pills .exec-period-btn {
+  border-radius: 999px;
+  border: 1px solid rgba(107,30,42,.25);
+  background: #fff;
+  color: #6B1E2A;
+  font-weight: 600;
+  padding: .35rem .9rem;
+}
+.exec-period-pills .exec-period-btn.active {
+  background: linear-gradient(135deg, #6B1E2A, #8B2E3C);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(107,30,42,.25);
+}
+.exec-design-gallery {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .75rem;
+}
+@media (max-width: 768px) {
+  .exec-design-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.exec-design-card {
+  border: 1px solid rgba(0,0,0,.08);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.exec-design-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0,0,0,.08); }
+.exec-design-card.is-active {
+  border-color: #C4A35A;
+  box-shadow: 0 0 0 2px rgba(196,163,90,.35);
+}
+.exec-design-swatch { height: 52px; }
+.exec-design-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: .55rem .7rem .7rem;
+  font-size: .82rem;
+}
+.exec-design-meta span { color: #6b7280; font-size: .75rem; }
+#view-exec-report .history-card {
+  border: 0;
+  border-radius: 18px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, .06);
+}
+#view-exec-report #execKpiCash,
+#view-exec-report #execKpiWeight,
+#view-exec-report #execKpiTasting {
+  letter-spacing: .02em;
+}
+
+
+/* HAMWI Adaptive Slides design chooser */
+.exec-layout-gallery{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.exec-layout-card{display:flex;flex-direction:column;gap:7px;text-align:right;background:#fff;border:1px solid #e6e8ec;border-radius:14px;padding:10px;min-width:0;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease;color:#243041}
+.exec-layout-card:hover{transform:translateY(-2px);box-shadow:0 9px 22px rgba(20,30,45,.09)}
+.exec-layout-card.is-active{border:2px solid #C6A15B;box-shadow:0 0 0 3px rgba(198,161,91,.13)}
+.exec-layout-card strong{font-size:.9rem}.exec-layout-card small{font-size:.74rem;color:#6b7280;line-height:1.4}
+.exec-layout-preview{height:76px;border-radius:9px;display:flex;align-items:flex-start;gap:5px;padding:9px;position:relative;overflow:hidden}
+.exec-layout-preview i{display:block;height:25px;flex:1;border-radius:4px;background:rgba(255,255,255,.75)}
+.exec-layout-preview b{position:absolute;bottom:9px;right:9px;left:9px;height:19px;border-radius:4px;background:rgba(255,255,255,.32)}
+.exec-layout-preview-executive{background:linear-gradient(135deg,#681F2B,#9d4350 60%,#C6A15B)}
+.exec-layout-preview-analytics{background:linear-gradient(135deg,#102F4A,#176b76)}
+.exec-layout-preview-analytics i{height:35px;margin-top:21px;background:linear-gradient(to top,rgba(53,184,165,.9),rgba(255,255,255,.2))}
+.exec-layout-preview-editorial{background:#f6f2ed;border:1px solid #e6dfd5;display:block}
+.exec-layout-preview-editorial i{height:5px;width:65%;margin:8px 0;background:#681F2B}.exec-layout-preview-editorial i:nth-child(2){width:42%;background:#C6A15B}
+.exec-layout-preview-editorial b{background:#e8e1d9;height:24px}
+.exec-layout-preview-modern{background:linear-gradient(135deg,#064E3B,#13856c)}
+.exec-layout-preview-modern i{border-radius:8px;background:rgba(255,255,255,.82);height:40px}
+@media(max-width:900px){.exec-layout-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.exec-layout-gallery{grid-template-columns:1fr}.exec-layout-card{display:grid;grid-template-columns:100px 1fr;grid-template-rows:auto auto;align-items:center}.exec-layout-preview{grid-row:1/3;height:60px}.exec-layout-card strong,.exec-layout-card small{grid-column:2}}

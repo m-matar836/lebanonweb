@@ -1590,6 +1590,21 @@
             </div>
             <div class="main-container">
                 <div class="card shadow-sm mb-4">
+                    <div class="card-header fw-bold"><i class="fa-solid fa-bullseye me-2"></i>إدارة الحملات الإعلانية</div>
+                    <div class="card-body">
+                        <form id="adsCampaignForm" class="row g-2 align-items-end">
+                            <div class="col-lg-3 col-md-6"><label class="form-label">اسم الحملة *</label><input id="adsCampaignName" class="form-control" maxlength="160" required></div>
+                            <div class="col-lg-2 col-md-6"><label class="form-label">الهدف</label><select id="adsCampaignObjective" class="form-select"><option value="وعي بالعلامة">وعي بالعلامة</option><option value="دعم المبيعات">دعم المبيعات</option><option value="إطلاق منتج">إطلاق منتج</option><option value="ترويج عرض">ترويج عرض</option><option value="تغطية جغرافية">تغطية جغرافية</option><option value="أخرى">أخرى</option></select></div>
+                            <div class="col-lg-2 col-md-6"><label class="form-label">المنتج / العلامة</label><input id="adsCampaignProduct" class="form-control" maxlength="120"></div>
+                            <div class="col-lg-2 col-md-6"><label class="form-label">القناة</label><select id="adsCampaignChannel" class="form-select"><option>رقمي</option><option>مولات</option><option>نقاط بيع</option><option>خارجي</option><option>مطبوعات</option><option>ميداني</option><option>متعدد القنوات</option></select></div>
+                            <div class="col-lg-1 col-md-4"><label class="form-label">الميزانية USD</label><input id="adsCampaignBudget" type="number" min="0" step="0.01" class="form-control" value="0"></div>
+                            <div class="col-lg-1 col-md-4"><label class="form-label">من</label><input id="adsCampaignStart" type="date" class="form-control"></div>
+                            <div class="col-lg-1 col-md-4"><label class="form-label">إلى</label><input id="adsCampaignEnd" type="date" class="form-control"></div>
+                            <div class="col-12 d-flex flex-wrap gap-2 align-items-center"><button class="btn btn-outline-primary" type="submit"><i class="fa-solid fa-plus me-1"></i>حفظ الحملة</button><span id="adsCampaignStatus" class="small" aria-live="polite"></span></div>
+                        </form>
+                    </div>
+                </div>
+                <div class="card shadow-sm mb-4">
                     <div class="card-header fw-bold"><i class="fa-solid fa-rectangle-ad me-2"></i>نموذج طلب تنفيذ إعلان (COM-TM-AD-F0201)</div>
                     <div class="card-body">
                         <form id="adsRecordForm" class="row g-3">
@@ -1639,13 +1654,17 @@
                                 <input id="adsDetailedAddress" type="text" class="form-control" required placeholder="العنوان التفصيلي للموقع">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label fw-bold">وصف المشروع *</label>
+                                <label class="form-label fw-bold">الحملة الإعلانية (اختياري)</label>
+                                <select id="adsCampaignId" class="form-select"><option value="">بدون ربط بحملة</option></select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">نوع / وصف الإعلان *</label>
                                 <select id="adsProjectDesc" class="form-select" required>
                                     <option value="">جاري التحميل...</option>
                                 </select>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label fw-bold">نوع الاعلان *</label>
+                                <label class="form-label fw-bold">المنتج / العلامة التجارية *</label>
                                 <select id="adsAdType" class="form-select" required>
                                     <option value="">جاري التحميل...</option>
                                 </select>
@@ -1722,6 +1741,12 @@
                                 <label class="form-label fw-bold">اجور النقل (بحال يوجد اجور نقل) اختياري</label>
                                 <input id="adsTransportCost" type="number" min="0" step="0.01" class="form-control" placeholder="0.00">
                             </div>
+                            <div class="col-12"><div class="border rounded-3 p-3"><div class="fw-bold mb-2">مؤشرات الإعلان (اختيارية — أدخل الأرقام الفعلية فقط)</div><div class="row g-2">
+                                <div class="col-md-3"><label class="form-label">الوصول</label><input id="adsReach" type="number" min="0" step="1" class="form-control" placeholder="غير متاح"></div>
+                                <div class="col-md-3"><label class="form-label">المشاهدات</label><input id="adsImpressions" type="number" min="0" step="1" class="form-control" placeholder="غير متاح"></div>
+                                <div class="col-md-3"><label class="form-label">التفاعل</label><input id="adsEngagement" type="number" min="0" step="1" class="form-control" placeholder="غير متاح"></div>
+                                <div class="col-md-3"><label class="form-label">النقرات</label><input id="adsClicks" type="number" min="0" step="1" class="form-control" placeholder="غير متاح"></div>
+                            </div><div class="form-text">لا تترك المؤشر صفرًا إذا لم تكن لديك بياناته؛ اترك الحقل فارغًا حتى يظهر في التقرير كغير متاح.</div></div></div>
                             <div class="col-md-6">
                                 <label class="form-label fw-bold">الملاحظات</label>
                                 <input id="adsNotes" type="text" class="form-control" placeholder="ملاحظات إضافية">
@@ -1746,6 +1771,7 @@
                                 <thead>
                                     <tr>
                                         <th>تاريخ الطلب</th>
+                                        <th>الحملة</th>
                                         <th>البلد</th>
                                         <th>المحافظة / المنطقة</th>
                                         <th>اسم المركز</th>
@@ -1760,7 +1786,7 @@
                                     </tr>
                                 </thead>
                                 <tbody id="adsTableBody">
-                                    <tr><td colspan="12" class="text-center text-muted">لم يتم تحميل السجلات بعد.</td></tr>
+                                    <tr><td colspan="13" class="text-center text-muted">لم يتم تحميل السجلات بعد.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -1894,12 +1920,12 @@
 
             <!-- ==================== مركز التقارير التنفيذية (PowerPoint) ==================== -->
             <section id="view-exec-report" class="d-none">
-                <div class="page-hero">
+                <div class="page-hero exec-hero">
                     <div class="page-hero-inner">
-                        <div class="page-hero-icon"><i class="fa-solid fa-file-powerpoint"></i></div>
+                        <div class="page-hero-icon"><i class="fa-solid fa-chart-pie"></i></div>
                         <div>
                             <h1 class="page-hero-title">مركز التقارير التنفيذية</h1>
-                            <p class="page-hero-sub">توليد تقرير الأداء التشغيلي والميداني (يومي، أسبوعي، أو شهري) بصيغة PowerPoint بهوية وتصميم ملف HAMWI المعتمد.</p>
+                            <p class="page-hero-sub">تقارير يومية · أسبوعية · شهرية · سنوية بتصاميم مختلفة عبر Google Slides — بهوية HAMWI وبيانات حية من الموقع.</p>
                         </div>
                     </div>
                 </div>
@@ -1908,15 +1934,56 @@
                     <div class="card history-card mb-4">
                         <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <h5 class="mb-0 text-dark"><i class="fa-solid fa-sliders me-2"></i>إعدادات التقرير التلقائي</h5>
-                            <div class="btn-group" role="group" aria-label="نوع الفترة">
-                                <div>
-                                <button type="button" class="btn btn-sm btn-primary exec-period-btn active" data-period="daily" >يومي</button>
-                                <button type="button" class="btn btn-sm btn-outline-primary exec-period-btn" data-period="weekly">أسبوعي</button>
-                                <button type="button" class="btn btn-sm btn-outline-primary exec-period-btn" data-period="monthly">شهري</button>
-                            </div>
+                            <div class="exec-period-pills" role="group" aria-label="نوع الفترة">
+                                <button type="button" class="btn exec-period-btn active" data-period="daily" data-theme="daily"><i class="fa-solid fa-sun me-1"></i>يومي</button>
+                                <button type="button" class="btn exec-period-btn" data-period="weekly" data-theme="weekly"><i class="fa-solid fa-calendar-week me-1"></i>أسبوعي</button>
+                                <button type="button" class="btn exec-period-btn" data-period="monthly" data-theme="monthly"><i class="fa-solid fa-calendar me-1"></i>شهري</button>
+                                <button type="button" class="btn exec-period-btn" data-period="yearly" data-theme="yearly"><i class="fa-solid fa-calendar-days me-1"></i>سنوي</button>
                             </div>
                         </div>
                         <div class="card-body">
+                            <div class="exec-design-gallery mb-3" id="execDesignGallery">
+                                <div class="exec-design-card is-active" data-period="daily">
+                                    <div class="exec-design-swatch" style="background:linear-gradient(135deg,#6B1E2A,#C4A35A)"></div>
+                                    <div class="exec-design-meta"><strong>يومي</strong><span>خمري × ذهبي</span></div>
+                                </div>
+                                <div class="exec-design-card" data-period="weekly">
+                                    <div class="exec-design-swatch" style="background:linear-gradient(135deg,#0F3D5E,#2DD4BF)"></div>
+                                    <div class="exec-design-meta"><strong>أسبوعي</strong><span>كحلي × فيروزي</span></div>
+                                </div>
+                                <div class="exec-design-card" data-period="monthly">
+                                    <div class="exec-design-swatch" style="background:linear-gradient(135deg,#3B1D6D,#C4A35A)"></div>
+                                    <div class="exec-design-meta"><strong>شهري</strong><span>بنفسجي × ذهبي</span></div>
+                                </div>
+                                <div class="exec-design-card" data-period="yearly">
+                                    <div class="exec-design-swatch" style="background:linear-gradient(135deg,#064E3B,#F59E0B)"></div>
+                                    <div class="exec-design-meta"><strong>سنوي</strong><span>زمردي × كهرماني</span></div>
+                                </div>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">اختر تصميم التقرير</label>
+                                <div class="exec-layout-gallery" id="execSlidesLayoutGallery">
+                                    <button type="button" class="exec-layout-card is-active" data-layout="executive" aria-pressed="true">
+                                        <span class="exec-layout-preview exec-layout-preview-executive"><i></i><i></i><i></i><b></b></span>
+                                        <strong>تنفيذي فاخر</strong><small>ملخصات وبطاقات ورسوم متوازنة</small>
+                                    </button>
+                                    <button type="button" class="exec-layout-card" data-layout="analytics" aria-pressed="false">
+                                        <span class="exec-layout-preview exec-layout-preview-analytics"><i></i><i></i><i></i><b></b></span>
+                                        <strong>تحليلي غني بالرسوم</strong><small>مساحات أكبر للمقارنات والـ Charts</small>
+                                    </button>
+                                    <button type="button" class="exec-layout-card" data-layout="editorial" aria-pressed="false">
+                                        <span class="exec-layout-preview exec-layout-preview-editorial"><i></i><i></i><b></b></span>
+                                        <strong>تحريري أنيق</strong><small>هوامش واسعة ونصوص كبيرة</small>
+                                    </button>
+                                    <button type="button" class="exec-layout-card" data-layout="modern" aria-pressed="false">
+                                        <span class="exec-layout-preview exec-layout-preview-modern"><i></i><i></i><i></i><b></b></span>
+                                        <strong>حديث وبطاقات مستديرة</strong><small>مناسب للعرض الإداري السريع</small>
+                                    </button>
+                                </div>
+                                <input type="hidden" id="execSlidesLayout" value="executive">
+                            </div>
+
                             <div class="row g-3 align-items-end">
                                 <div class="col-md-3" id="execDailyDateGroup">
                                     <label class="form-label fw-bold">تاريخ اليوم</label>
@@ -1925,6 +1992,10 @@
                                 <div class="col-md-3 d-none" id="execWeeklyStartGroup">
                                     <label class="form-label fw-bold">بداية الأسبوع (7 أيام)</label>
                                     <input type="date" id="execWeeklyStart" class="form-control">
+                                </div>
+                                <div class="col-md-3 d-none" id="execYearlyYearGroup">
+                                    <label class="form-label fw-bold">السنة</label>
+                                    <input type="number" id="execYearlyYear" class="form-control" min="2020" max="2100" step="1" placeholder="2026">
                                 </div>
                                 <div class="col-md-3 d-none" id="execMonthlyGroup">
                                     <label class="form-label fw-bold">الشهر</label>
@@ -1950,8 +2021,123 @@
                                     </select>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label fw-bold">معرّف قالب Google Slides (اختياري)</label>
-                                    <input type="text" id="execSlidesTemplateId" class="form-control" placeholder="يستخدم القالب المعتمد تلقائياً إذا تُرك فارغاً">
+                                    <label class="form-label fw-bold">معرّف قالب Google Slides</label>
+                                    <input type="text" id="execSlidesTemplateId" class="form-control" value="1TdTo7XUHadcNFsFkoHLm5a_lIJonZZFeHagiW0kheSI" placeholder="معرّف العرض الأساس">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label fw-bold">مجلد الحفظ في Drive</label>
+                                    <input type="text" id="execSlidesFolderId" class="form-control" value="1Q1jEg74IPyMSOSI9fsmGyr80nMqTZgLd" placeholder="معرّف المجلد">
+                                </div>
+                            </div>
+
+                            <div class="card border-0 bg-light mt-3 mb-2">
+                                <div class="card-body">
+                                    <div class="row g-3 align-items-end">
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-bold" for="execCompareMode">نوع المقارنة</label>
+                                            <select id="execCompareMode" class="form-select">
+                                                <option value="previous" selected>الفترة السابقة تلقائيًا</option>
+                                                <option value="dates">مقارنة تاريخين</option>
+                                                <option value="months">مقارنة شهرين</option>
+                                                <option value="years">مقارنة سنتين</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-9 d-none" id="execCompareDatesGroup">
+                                            <div class="row g-2">
+                                                <div class="col-sm-6"><label class="form-label small">التاريخ الأول</label><input type="date" id="execCompareDateA" class="form-control"></div>
+                                                <div class="col-sm-6"><label class="form-label small">التاريخ الثاني</label><input type="date" id="execCompareDateB" class="form-control"></div>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-9 d-none" id="execCompareMonthsGroup">
+                                            <div class="row g-2">
+                                                <div class="col-sm-6"><label class="form-label small">الشهر الأول</label><input type="month" id="execCompareMonthA" class="form-control"></div>
+                                                <div class="col-sm-6"><label class="form-label small">الشهر الثاني</label><input type="month" id="execCompareMonthB" class="form-control"></div>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-9 d-none" id="execCompareYearsGroup">
+                                            <div class="row g-2">
+                                                <div class="col-sm-6"><label class="form-label small">السنة الأولى</label><input type="number" id="execCompareYearA" class="form-control" min="2000" max="2100" step="1"></div>
+                                                <div class="col-sm-6"><label class="form-label small">السنة الثانية</label><input type="number" id="execCompareYearB" class="form-control" min="2000" max="2100" step="1"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="form-text mt-2">يمكنك مقارنة تاريخين منفصلين أو شهرين أو سنتين، وسيُنشئ المحرك شريحة مقارنة مستقلة بالقيم والفرق والنسبة.</div>
+                                </div>
+                            </div>
+
+                            <div class="row g-3 mt-2" id="execSlidesSmartControls">
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">طريقة إنشاء Google Slides</label>
+                                    <select id="execSlidesMode" class="form-select">
+                                        <option value="adaptive" selected>المحرك الذكي الديناميكي (موصى به)</option>
+                                        <option value="template">تعبئة القالب الثابت الحالي</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">هوية التصميم</label>
+                                    <select id="execSlidesTheme" class="form-select">
+                                        <option value="hamwi" selected>HAMWI خمري وذهبي</option>
+                                        <option value="navy">كحلي وفيروزي</option>
+                                        <option value="emerald">زمردي وذهبي</option>
+                                        <option value="minimal">رسمي هادئ</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">كثافة التصميم</label>
+                                    <select id="execSlidesDensity" class="form-select">
+                                        <option value="balanced" selected>متوازن</option>
+                                        <option value="compact">مكثف (صفوف أكثر)</option>
+                                        <option value="spacious">واسع (قراءة أكبر)</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">عنوان العرض المخصص</label>
+                                    <input type="text" id="execSlidesTitle" class="form-control" placeholder="اتركه فارغًا لاستخدام العنوان التلقائي">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">اللون الأساسي</label>
+                                    <input type="color" id="execSlidesPrimaryColor" class="form-control form-control-color" value="#681F2B" title="اللون الأساسي">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">اللون المميز</label>
+                                    <input type="color" id="execSlidesAccentColor" class="form-control form-control-color" value="#C6A15B" title="اللون المميز">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">لون الخلفية</label>
+                                    <input type="color" id="execSlidesBackgroundColor" class="form-control form-control-color" value="#F6F2ED" title="لون الخلفية">
+                                </div>
+                                <div class="col-md-3 d-flex align-items-end">
+                                    <div class="form-check mb-2">
+                                        <input class="form-check-input" type="checkbox" id="execSlidesIncludeMarketing" checked>
+                                        <label class="form-check-label fw-bold" for="execSlidesIncludeMarketing">إضافة الإعلانات والمقارنات والمنافس والمصاريف</label>
+                                    </div>
+                                </div>
+                                <div class="col-md-3 d-flex align-items-end">
+                                    <div class="form-check mb-2">
+                                        <input class="form-check-input" type="checkbox" id="execSlidesIncludeCharts" checked>
+                                        <label class="form-check-label fw-bold" for="execSlidesIncludeCharts">إضافة الرسوم البيانية تلقائيًا عند توفر بيانات</label>
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label fw-bold">الأقسام التي ستظهر في العرض</label>
+                                    <div class="d-flex flex-wrap gap-3">
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="summary" checked> الملخص التنفيذي</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="comparison" checked> مقارنة الفترات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="charts" checked> الرسوم البيانية</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="geography" checked> التوزيع الجغرافي</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="revenue" checked> الإيرادات والحملات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="weights" checked> الأوزان والتذوق</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="mallPoints" checked> نقاط المولات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="fieldPoints" checked> نقاط الترويج</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="brands" checked> المنتجات والبراندات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="competitor" checked> مبيعات المنافس</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="expenses" checked> المصاريف التشغيلية</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="insights" checked> الاستخلاصات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="advertising" checked> الإعلانات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="quality" checked> جودة البيانات</label>
+                                        <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="annual" checked> الملخص السنوي</label>
+                                    </div>
+                                    <div class="form-text">المحرك الذكي يضيف صفحات تلقائيًا عند زيادة عدد المحافظات أو النقاط أو المنتجات، ويغيّر كثافة الصفوف وفق الإعداد المختار. في وضع القالب الثابت يمكنك تعديل تصميم Google Slides الأصلي واستخدام العلامات النصية الموضحة في دليل المحرك.</div>
                                 </div>
                             </div>
 

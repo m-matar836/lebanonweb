@@ -1,3 +1,36 @@
+
+function resolveExecDateRange(period) {
+  period = period || (typeof window.getExecSelectedPeriod === 'function' ? window.getExecSelectedPeriod() : 'daily');
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  if (period === 'yearly') {
+    const y = Number(document.getElementById('execYearlyYear')?.value) || new Date().getFullYear();
+    return { startDate: y + '-01-01', endDate: y + '-12-31', periodLabel: 'سنوي ' + y };
+  }
+  if (period === 'monthly') {
+    const m = String(document.getElementById('execMonthlyInput')?.value || document.getElementById('execMonthlyMonth')?.value || '').trim();
+    if (/^\d{4}-\d{2}$/.test(m)) {
+      const [yy, mm] = m.split('-').map(Number);
+      const last = new Date(yy, mm, 0).getDate();
+      return { startDate: m + '-01', endDate: m + '-' + pad(last), periodLabel: 'شهري ' + m };
+    }
+  }
+  if (period === 'weekly') {
+    const s = String(document.getElementById('execWeeklyStart')?.value || '').trim();
+    if (s) {
+      const d0 = new Date(s + 'T12:00:00');
+      const d1 = new Date(d0); d1.setDate(d0.getDate() + 6);
+      return { startDate: iso(d0), endDate: iso(d1), periodLabel: 'أسبوعي ' + iso(d0) + ' → ' + iso(d1) };
+    }
+  }
+  const day = String(document.getElementById('execDailyDate')?.value || '').trim();
+  if (day) return { startDate: day, endDate: day, periodLabel: 'يومي ' + day };
+  const t = new Date();
+  const today = iso(t);
+  return { startDate: today, endDate: today, periodLabel: 'يومي ' + today };
+}
+window.resolveExecDateRange = resolveExecDateRange;
+
 // ===================================================================
 //   مركز التقارير التنفيذية (يومي / أسبوعي / شهري) -> توليد PowerPoint (.pptx)
 //   معتمد على قالب وهوية وألوان وشرائح ملف HAMWI المرجعي (10 شرائح)
@@ -83,7 +116,18 @@ function getArabicWeekdayName(isoStr) {
     return days[dt.getDay()] || '';
 }
 
-function getPeriodRange(periodType, dailyDate, weeklyStart, monthlyVal) {
+function getPeriodRange(periodType, dailyDate, weeklyStart, monthlyVal, yearlyVal) {
+    if (periodType === 'yearly') {
+        const y = parseInt(String(yearlyVal || (document.getElementById('execYearlyYear') && document.getElementById('execYearlyYear').value) || new Date().getFullYear()), 10) || new Date().getFullYear();
+        return {
+            start: y + '-01-01',
+            end: y + '-12-31',
+            label: 'سنة ' + y,
+            shortDateLabel: String(y),
+            reportTitle: 'التقرير السنوي لعمل فريق الترويج',
+            summaryTitle: 'استخلاصات الأداء السنوي'
+        };
+    }
     if (periodType === 'weekly') {
         const start = normalizeDateIso(weeklyStart) || new Date().toISOString().slice(0, 10);
         const dt = new Date(start + 'T00:00:00');
@@ -779,7 +823,8 @@ async function buildAndDownloadExecPptx(metrics) {
 const execState = {
     currentPeriod: 'daily',
     cachedReports: [],
-    delegationBound: false
+    delegationBound: false,
+    exportPptxRequested: false
 };
 
 function getExecCurrentUser() {
@@ -935,6 +980,51 @@ async function fetchExecReports(forceRemote = false) {
     if (statusEl) statusEl.textContent = `تم تحميل ${execState.cachedReports.length} تقريراً.`;
 }
 
+
+function buildExecComparisonRangeFromUI() {
+    const mode=document.getElementById('execCompareMode')?.value||'previous';
+    if(mode==='previous') return null;
+    const monthRange=(value)=>{
+        const m=String(value||'').match(/^(\d{4})-(\d{2})$/);if(!m)throw new Error('حدد الشهرين المطلوب مقارنتهما.');
+        const y=Number(m[1]),mm=Number(m[2]);if(mm<1||mm>12)throw new Error('قيمة الشهر غير صحيحة.');
+        const last=new Date(y,mm,0).getDate();return {dateFrom:`${y}-${String(mm).padStart(2,'0')}-01`,dateTo:`${y}-${String(mm).padStart(2,'0')}-${String(last).padStart(2,'0')}`,label:`${m[2]}/${y}`};
+    };
+    let a,b;
+    if(mode==='dates'){
+        const da=document.getElementById('execCompareDateA')?.value||'',db=document.getElementById('execCompareDateB')?.value||'';
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(da)||!/^\d{4}-\d{2}-\d{2}$/.test(db))throw new Error('اختر التاريخين المطلوب مقارنتهما.');
+        a={dateFrom:da,dateTo:da,label:formatArabicDateDisplay(da)};b={dateFrom:db,dateTo:db,label:formatArabicDateDisplay(db)};
+    }else if(mode==='months'){
+        a=monthRange(document.getElementById('execCompareMonthA')?.value);b=monthRange(document.getElementById('execCompareMonthB')?.value);
+    }else if(mode==='years'){
+        const ya=Number(document.getElementById('execCompareYearA')?.value),yb=Number(document.getElementById('execCompareYearB')?.value);
+        if(!Number.isInteger(ya)||!Number.isInteger(yb)||ya<2000||yb>2100||ya>2100||yb<2000)throw new Error('أدخل سنتين صحيحتين بين 2000 و2100.');
+        a={dateFrom:`${ya}-01-01`,dateTo:`${ya}-12-31`,label:String(ya)};b={dateFrom:`${yb}-01-01`,dateTo:`${yb}-12-31`,label:String(yb)};
+    }
+    if(!a||!b) return null;
+    if(a.dateFrom===b.dateFrom&&a.dateTo===b.dateTo)throw new Error('اختر فترتين مختلفتين للمقارنة.');
+    return {type:mode,periodA:a,periodB:b};
+}
+
+function initExecComparisonControls() {
+    const today=new Date();
+    const iso=(d)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    const month=(d)=>iso(d).slice(0,7);
+    const prevDay=new Date(today);prevDay.setDate(prevDay.getDate()-1);
+    const prevMonth=new Date(today.getFullYear(),today.getMonth()-1,1);
+    const ids={execCompareDateA:iso(today),execCompareDateB:iso(prevDay),execCompareMonthA:month(today),execCompareMonthB:month(prevMonth),execCompareYearA:String(today.getFullYear()),execCompareYearB:String(today.getFullYear()-1)};
+    Object.entries(ids).forEach(([id,value])=>{const el=document.getElementById(id);if(el&&!el.value)el.value=value;});
+    const mode=document.getElementById('execCompareMode');
+    const update=()=>{
+        const v=mode?.value||'previous';
+        document.getElementById('execCompareDatesGroup')?.classList.toggle('d-none',v!=='dates');
+        document.getElementById('execCompareMonthsGroup')?.classList.toggle('d-none',v!=='months');
+        document.getElementById('execCompareYearsGroup')?.classList.toggle('d-none',v!=='years');
+    };
+    if(mode&&mode.dataset.bound!=='1'){mode.dataset.bound='1';mode.addEventListener('change',update);}
+    update();
+}
+
 function bindExecDelegationOnce() {
     if (execState.delegationBound) return;
     execState.delegationBound = true;
@@ -954,6 +1044,12 @@ function bindExecDelegationOnce() {
             document.getElementById('execDailyDateGroup')?.classList.toggle('d-none', execState.currentPeriod !== 'daily');
             document.getElementById('execWeeklyStartGroup')?.classList.toggle('d-none', execState.currentPeriod !== 'weekly');
             document.getElementById('execMonthlyGroup')?.classList.toggle('d-none', execState.currentPeriod !== 'monthly');
+            document.getElementById('execYearlyYearGroup')?.classList.toggle('d-none', execState.currentPeriod !== 'yearly');
+            const yIn = document.getElementById('execYearlyYear');
+            if (yIn && !yIn.value) yIn.value = String(new Date().getFullYear());
+            document.querySelectorAll('.exec-design-card').forEach(card => {
+                card.classList.toggle('is-active', card.getAttribute('data-period') === execState.currentPeriod);
+            });
             renderExecPreview();
             return;
         }
@@ -970,29 +1066,66 @@ function bindExecDelegationOnce() {
         if (slidesBtn) {
             ev.preventDefault();
             const statusEl = document.getElementById('execStatusMsg');
+            const exportingPptxNow = !!execState.exportPptxRequested;
             slidesBtn.disabled = true;
             const origSlidesHtml = slidesBtn.innerHTML;
-            slidesBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ إنشاء Google Slides...';
+            slidesBtn.innerHTML = exportingPptxNow ? '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ إنشاء الشرائح وتصدير PowerPoint...' : '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ إنشاء Google Slides...';
             try {
                 if (!execState.cachedReports.length) await fetchExecReports(false);
                 const metrics = renderExecPreview();
                 const templateIdInput = (document.getElementById('execSlidesTemplateId')?.value || '').trim();
                 const checkedSections = Array.from(document.querySelectorAll('.exec-slide-sec-cb:checked')).map(cb => cb.value);
 
-                const govOrder = [
-                    { label: 'المولات', count: metrics.mallPoints.length, nameShape: 9, countShape: 10 },
-                    { label: 'اللاذقية', count: metrics.govCounts['اللاذقية'] || 0, nameShape: 12, countShape: 13 },
-                    { label: 'حلب', count: metrics.govCounts['حلب'] || 0, nameShape: 15, countShape: 16 },
-                    { label: 'حماه', count: metrics.govCounts['حماه'] || 0, nameShape: 18, countShape: 19 },
-                    { label: 'حمص', count: metrics.govCounts['حمص'] || 0, nameShape: 21, countShape: 22 },
-                    { label: 'السويداء', count: metrics.govCounts['السويداء'] || 0, nameShape: 24, countShape: 25 }
+                // ترتيب ديناميكي: المولات أولاً ثم كل المحافظات الموجودة فعلياً في البيانات
+                const defaultGovShapePairs = [
+                    { nameShape: 9, countShape: 10 },
+                    { nameShape: 12, countShape: 13 },
+                    { nameShape: 15, countShape: 16 },
+                    { nameShape: 18, countShape: 19 },
+                    { nameShape: 21, countShape: 22 },
+                    { nameShape: 24, countShape: 25 }
                 ];
+                const govOrder = [];
+                govOrder.push({
+                    label: 'المولات',
+                    count: (metrics.mallPoints && metrics.mallPoints.length) || 0,
+                    nameShape: 9,
+                    countShape: 10
+                });
+                const usedGov = new Set(['المولات']);
+                const counts = metrics.govCounts || {};
+                Object.keys(counts).sort().forEach(function (gName) {
+                    if (!gName || usedGov.has(gName)) return;
+                    usedGov.add(gName);
+                    const slot = defaultGovShapePairs[govOrder.length] || {};
+                    govOrder.push({
+                        label: gName,
+                        count: counts[gName] || 0,
+                        nameShape: slot.nameShape,
+                        countShape: slot.countShape
+                    });
+                });
+                // إن لم تُوجد محافظات في البيانات، أبقِ القائمة اللبنانية الافتراضية كشبكة فارغة
+                if (govOrder.length === 1) {
+                    ['بيروت', 'جبل لبنان', 'الشمال', 'الجنوب', 'البقاع', 'النبطية'].forEach(function (gName, i) {
+                        const slot = defaultGovShapePairs[i + 1] || {};
+                        govOrder.push({
+                            label: gName,
+                            count: 0,
+                            nameShape: slot.nameShape,
+                            countShape: slot.countShape
+                        });
+                    });
+                }
 
                 const revMap = metrics.campaignRevenue || {};
                 const wtMap = metrics.campaignWeight || {};
                 const mallsMap = metrics.campaignMallsRev || {};
                 const fieldMap = metrics.campaignFieldRev || {};
 
+                const __cSym = (typeof getAppCurrencySymbol === 'function')
+                    ? getAppCurrencySymbol(execState.lastData || execState)
+                    : '$';
                 const cityKg = Number(wtMap['سيتي كافيه'] || 0);
                 const hamwiKg = Number(wtMap['بن الحموي'] || 0);
                 const totalCash = Math.round(metrics.totalCashSales || 0);
@@ -1030,10 +1163,20 @@ function bindExecDelegationOnce() {
                 ]);
 
                 const slideData = {
-                    const __cSym = (typeof getAppCurrencySymbol === "function") ? getAppCurrencySymbol(execState.lastData || execState) : "$";
+                    currencySymbol: __cSym,
+                    currency: __cSym,
+                    periodType: execState.currentPeriod || 'daily',
+                    kpiPoints: String(metrics.totalPoints || 0),
+                    kpiCash: totalCash.toLocaleString() + ' ' + __cSym,
+                    kpiWeight: totalKgRounded.toLocaleString(),
+                    kpiTasting: String(Math.round(metrics.tastingCups || 0)),
+                    mallsRevenue: mallsRevRounded.toLocaleString() + ' ' + __cSym,
+                    fieldRevenue: indirectRevRounded.toLocaleString() + ' ' + __cSym,
+                    geoSummary: govOrder.map(g => g.label + ': ' + g.count + ' نقطة').join('  |  '),
+                    campaignBreakdown: Object.keys(revMap).slice(0, 8).map(k => k + ': ' + Math.round(revMap[k] || 0).toLocaleString() + ' ' + __cSym).join('\n'),
                     presentationTitle: `${metrics.period.reportTitle} (${metrics.period.shortDateLabel})`,
                     periodLabel: metrics.period.label,
-                    s1Title: `${metrics.period.reportTitle} – سوريا`,
+                    s1Title: `${metrics.period.reportTitle} – لبنان`,
                     s1Subtitle: `${metrics.period.label}  |  الملخص التنفيذي والنتائج التفصيلية`,
 
                     s2Title: `المؤشرات الإجمالية (${metrics.period.shortDateLabel})`,
@@ -1094,32 +1237,98 @@ function bindExecDelegationOnce() {
                     summary4: (metrics.insights[3] && `${metrics.insights[3].title}: ${metrics.insights[3].text}`) || '',
 
                     brandSummaryTitle: `ملخص الحملات والبراندات (${metrics.period.shortDateLabel}) — محصلة الآيس كوفي: ${Math.round(revMap['آيس كوفي'] || 0).toLocaleString()} ${__cSym}`,
-                    brandSummaryRows: brandSummaryRows
+                    brandSummaryRows: brandSummaryRows,
+                    dateFrom: metrics.period.start,
+                    dateTo: metrics.period.end,
+                    country: 'Lebanon',
+                    currency: 'USD',
+                    mallsRevenueValue: Number(metrics.mallsRevenue || 0),
+                    fieldRevenueValue: Number(metrics.nonMallsRevenue || 0),
+                    tastingSachets: Number(metrics.tastingSachets || 0),
+                    geoRows: Object.keys(metrics.govCounts || {}).map(name => ({ label: name, value: Number(metrics.govCounts[name] || 0) })).sort((a,b) => b.value - a.value),
+                    revenueRows: [
+                        { label: 'المولات', value: Number(metrics.mallsRevenue || 0) },
+                        { label: 'الترويج والبيع غير المباشر', value: Number(metrics.nonMallsRevenue || 0) }
+                    ],
+                    weightRows: (metrics.brandMetrics || []).map(b => [b.brand, `${Number(b.weightKg || 0).toFixed(2)} كغ`, Math.round(b.tastingUnits || 0).toLocaleString(), `${Math.round(b.revenue || 0).toLocaleString()} ${__cSym}`]),
+                    mallPointRows: (metrics.mallPoints || []).slice(0, 150).map(pt => [
+                        `${Number(pt.weightKg || 0).toFixed(1)} كغ`, `${pt.market} (${pt.gov})`, pt.campaign, pt.coordinator,
+                        `${Math.round(pt.sales || 0).toLocaleString()} ${__cSym}`
+                    ]),
+                    fieldPointRows: (metrics.fieldPoints || []).slice(0, 150).map(pt => [
+                        `${Math.round(pt.tastingQty || 0)} وحدة`,
+                        `${totalCash > 0 ? ((pt.sales / totalCash) * 100).toFixed(1) : '0.0'}%`,
+                        `${Number(pt.weightKg || 0).toFixed(1)} كغ`, `${pt.market} (${pt.gov})`, pt.campaign, pt.coordinator,
+                        `${Math.round(pt.sales || 0).toLocaleString()} ${__cSym}`
+                    ]),
+                    brandRows: brandSummaryRows.slice(0, 80),
+                    campaignRows: Object.keys(revMap).slice(0, 80).map(name => [
+                        name,
+                        `${Math.round(revMap[name] || 0).toLocaleString()} ${__cSym}`,
+                        `${Number(wtMap[name] || 0).toFixed(2)} كغ`,
+                        `${Math.round(mallsMap[name] || 0).toLocaleString()} ${__cSym}`,
+                        `${Math.round(fieldMap[name] || 0).toLocaleString()} ${__cSym}`
+                    ]).sort((a,b) => Number(String(b[1]).replace(/[^0-9.-]/g,'')) - Number(String(a[1]).replace(/[^0-9.-]/g,''))),
+                    insights: metrics.insights || [],
+                    qualityWarnings: ((metrics.mallPoints || []).length > 150 || (metrics.fieldPoints || []).length > 150) ? ['تم إظهار أول 150 نقطة من كل فئة لتجنب تضخم طلب التصدير؛ يمكن تخصيص تقرير تفصيلي موسع عند الحاجة.'] : [],
+                    yearlyNarrative: metrics.period.periodType === 'yearly' ? `الملخص السنوي لعام ${metrics.period.start.slice(0,4)}؛ إجمالي النقاط ${metrics.totalPoints}، والمبيعات النقدية ${totalCash.toLocaleString()} ${__cSym}.` : ''
                 };
 
                 if (typeof apiPost !== 'function') {
                     throw new Error('دالة apiPost غير متوفرة في الواجهة.');
                 }
 
+                const slidesMode = document.getElementById('execSlidesMode')?.value || 'adaptive';
+                const design = {
+                    layout: document.getElementById('execSlidesLayout')?.value || 'executive',
+                    theme: document.getElementById('execSlidesTheme')?.value || 'hamwi',
+                    density: document.getElementById('execSlidesDensity')?.value || 'balanced',
+                    chartStyle: document.getElementById('execSlidesLayout')?.value === 'analytics' ? 'bold' : 'clean',
+                    includeCharts: !!document.getElementById('execSlidesIncludeCharts')?.checked,
+                    title: (document.getElementById('execSlidesTitle')?.value || '').trim(),
+                    primaryColor: document.getElementById('execSlidesPrimaryColor')?.value || '#681F2B',
+                    accentColor: document.getElementById('execSlidesAccentColor')?.value || '#C6A15B',
+                    backgroundColor: document.getElementById('execSlidesBackgroundColor')?.value || '#F6F2ED',
+                    includeMarketingData: !!document.getElementById('execSlidesIncludeMarketing')?.checked,
+                    sections: checkedSections
+                };
+                const comparisonRange = buildExecComparisonRangeFromUI();
+                const exportPptx = !!execState.exportPptxRequested;
                 const res = await apiPost('generateExecutiveGoogleSlides', {
+                    mode: slidesMode,
+                    exportPptx: exportPptx,
+                    comparisonRange: comparisonRange,
+                    periodType: (execState.currentPeriod || (typeof window.getExecSelectedPeriod === 'function' ? window.getExecSelectedPeriod() : 'daily')),
+                    dateFrom: metrics.period.start,
+                    dateTo: metrics.period.end,
+                    campaignFilter: collectExecOptions().campaignFilter,
+                    govFilter: collectExecOptions().govFilter,
+                    approvalFilter: collectExecOptions().approvalFilter,
                     templateId: templateIdInput || undefined,
+                    targetFolderId: ((document.getElementById('execSlidesFolderId') && document.getElementById('execSlidesFolderId').value) || '1Q1jEg74IPyMSOSI9fsmGyr80nMqTZgLd'),
                     sections: checkedSections,
-                    slideData
+                    design: design,
+                    slideData: slideData
                 });
 
-                if (!res || res.status !== 'success' || !res.presentationUrl) {
+                const slidesUrl = (res && (res.presentationUrl || res.url)) || '';
+                if (!res || res.status !== 'success' || !slidesUrl) {
                     throw new Error((res && res.message) || 'تعذر إنشاء ملف Google Slides.');
                 }
 
-                if (statusEl) {
-                    statusEl.innerHTML = `تم إنشاء عرض Google Slides: <a href="${res.presentationUrl}" target="_blank" rel="noopener">${res.title || 'فتح العرض'}</a>`;
+                if (exportPptx && res.downloadUrl) {
+                    if (statusEl) statusEl.innerHTML = `تم إنشاء العرض التكيفي (${res.slideCount || '—'} شريحة) وتصديره إلى PowerPoint: <a href="${slidesUrl}" target="_blank" rel="noopener">Google Slides</a> · <a href="${res.downloadUrl}" target="_blank" rel="noopener">تحميل PPTX</a>`;
+                    window.open(res.downloadUrl, '_blank', 'noopener');
+                } else {
+                    if (statusEl) statusEl.innerHTML = `تم إنشاء Google Slides التكيفي (${res.slideCount || '—'} شريحة · ${res.theme || res.periodType || ''}): <a href="${slidesUrl}" target="_blank" rel="noopener">${res.title || 'فتح العرض'}</a>`;
+                    window.open(slidesUrl, '_blank', 'noopener');
                 }
-                window.open(res.presentationUrl, '_blank', 'noopener');
             } catch (err) {
                 console.error(err);
                 if (statusEl) statusEl.textContent = err.message || 'حدث خطأ أثناء إنشاء Google Slides.';
                 alert(err.message || 'حدث خطأ أثناء إنشاء ملف Google Slides.');
             } finally {
+                execState.exportPptxRequested = false;
                 slidesBtn.disabled = false;
                 slidesBtn.innerHTML = origSlidesHtml;
             }
@@ -1129,35 +1338,24 @@ function bindExecDelegationOnce() {
         const genBtn = ev.target.closest('#execGeneratePptxBtn');
         if (genBtn) {
             ev.preventDefault();
-            const statusEl = document.getElementById('execStatusMsg');
-            genBtn.disabled = true;
-            const origHtml = genBtn.innerHTML;
-            genBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ إنشاء العرض...';
-            try {
-                if (!execState.cachedReports.length) await fetchExecReports(false);
-                const metrics = renderExecPreview();
-                const fileName = await buildAndDownloadExecPptx(metrics);
-                if (statusEl) statusEl.textContent = `تم إنشاء وتحميل الملف: ${fileName}`;
-            } catch (err) {
-                console.error(err);
-                if (statusEl) statusEl.textContent = err.message || 'حدث خطأ أثناء إنشاء العرض.';
-                alert(err.message || 'حدث خطأ أثناء إنشاء ملف PowerPoint.');
-            } finally {
-                genBtn.disabled = false;
-                genBtn.innerHTML = origHtml;
-            }
+            const slidesBtn=document.getElementById('execGenerateSlidesBtn');
+            if(!slidesBtn){alert('زر إنشاء Google Slides غير موجود.');return;}
+            if(slidesBtn.disabled)return;
+            execState.exportPptxRequested=true;
+            slidesBtn.click();
         }
     });
 
     document.addEventListener('change', (ev) => {
         if (!ev.target.closest('#view-exec-report')) return;
-        if (ev.target.matches('#execDailyDate, #execWeeklyStart, #execMonthlyInput, #execCampaignFilter, #execGovFilter, #execApprovalFilter')) {
+        if (ev.target.matches('#execDailyDate, #execWeeklyStart, #execMonthlyInput, #execCampaignFilter, #execGovFilter, #execApprovalFilter, #execCompareMode, #execCompareDateA, #execCompareDateB, #execCompareMonthA, #execCompareMonthB, #execCompareYearA, #execCompareYearB')) {
             renderExecPreview();
         }
     });
 
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event.detail && event.detail.route === 'exec-report') {
+            initExecComparisonControls();
             await fetchExecReports(true);
             renderExecPreview();
         }
@@ -1193,6 +1391,7 @@ async function handleExecReportPage() {
     if (monthlyInput && !monthlyInput.value) monthlyInput.value = monthIso;
 
     bindExecDelegationOnce();
+    initExecComparisonControls();
     await fetchExecReports(false);
     renderExecPreview();
 }
@@ -1215,3 +1414,106 @@ window.addEventListener('spaViewRevisited', function(ev) {
     refreshCurrencyFromReportSettings();
   }
 });
+
+
+/* —— دعم سنوي + تصميمات Google Slides حسب الفترة —— */
+(function enhanceExecReportPeriods() {
+  function setPeriodUI(period) {
+    const map = {
+      daily: ['execDailyDateGroup'],
+      weekly: ['execWeeklyStartGroup','execWeeklyGroup'],
+      monthly: ['execMonthlyGroup','execMonthlyMonthGroup'],
+      yearly: ['execYearlyYearGroup']
+    };
+    ['execDailyDateGroup','execWeeklyStartGroup','execMonthlyMonthGroup','execYearlyYearGroup'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle('d-none', !(map[period] || []).includes(id));
+    });
+    document.querySelectorAll('.exec-period-btn').forEach(btn => {
+      const on = btn.getAttribute('data-period') === period;
+      btn.classList.toggle('active', on);
+      btn.classList.toggle('btn-primary', on);
+      btn.classList.toggle('btn-outline-primary', !on);
+    });
+    document.querySelectorAll('.exec-design-card').forEach(card => {
+      card.classList.toggle('is-active', card.getAttribute('data-period') === period);
+    });
+    const yIn = document.getElementById('execYearlyYear');
+    if (yIn && !yIn.value) yIn.value = String(new Date().getFullYear());
+  }
+
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.exec-period-btn, .exec-design-card');
+    if (!btn) return;
+    const view = document.getElementById('view-exec-report');
+    if (!view || view.classList.contains('d-none')) return;
+    const period = btn.getAttribute('data-period');
+    if (!period) return;
+    setPeriodUI(period);
+    try {
+      window.__execSelectedPeriod = period;
+      window.dispatchEvent(new CustomEvent('execPeriodChanged', { detail: { period } }));
+    } catch (e) {}
+  });
+
+  document.addEventListener('click', (ev) => {
+    const card=ev.target.closest('.exec-layout-card');
+    if(!card)return;
+    const view=document.getElementById('view-exec-report');
+    if(!view||view.classList.contains('d-none'))return;
+    const layout=card.getAttribute('data-layout')||'executive';
+    document.querySelectorAll('.exec-layout-card').forEach(x=>{const active=x===card;x.classList.toggle('is-active',active);x.setAttribute('aria-pressed',active?'true':'false');});
+    const hidden=document.getElementById('execSlidesLayout');if(hidden)hidden.value=layout;
+    const presets={
+      executive:{theme:'hamwi',density:'balanced',colors:['#681F2B','#C6A15B','#F6F2ED']},
+      analytics:{theme:'navy',density:'compact',colors:['#102F4A','#35B8A5','#F1F5F8']},
+      editorial:{theme:'minimal',density:'spacious',colors:['#263445','#B68B4A','#F5F6F7']},
+      modern:{theme:'emerald',density:'balanced',colors:['#064E3B','#E0A52E','#F2F7F3']}
+    };
+    const p=presets[layout]||presets.executive;
+    const theme=document.getElementById('execSlidesTheme');if(theme)theme.value=p.theme;
+    const density=document.getElementById('execSlidesDensity');if(density)density.value=p.density;
+    ['execSlidesPrimaryColor','execSlidesAccentColor','execSlidesBackgroundColor'].forEach((id,i)=>{const input=document.getElementById(id);if(input)input.value=p.colors[i];});
+    const charts=document.getElementById('execSlidesIncludeCharts');if(charts)charts.checked=true;
+  });
+
+  // وضع إنشاء الشرائح يُقرأ مباشرة من إعدادات الصفحة؛ لا نفرض وضعًا آخر عبر مستمع خفي.
+  document.addEventListener('change', (ev) => {
+    if (ev.target && ev.target.id === 'execSlidesMode') {
+      const isTemplate = ev.target.value === 'template';
+      const templateInput = document.getElementById('execSlidesTemplateId');
+      if (templateInput) templateInput.disabled = !isTemplate;
+    }
+    if (ev.target && ev.target.id === 'execSlidesTheme') {
+      const palettes = {
+        hamwi: ['#681F2B','#C6A15B','#F6F2ED'],
+        navy: ['#102F4A','#35B8A5','#F1F5F8'],
+        emerald: ['#064E3B','#E0A52E','#F2F7F3'],
+        minimal: ['#263445','#B68B4A','#F5F6F7']
+      };
+      const p = palettes[ev.target.value] || palettes.hamwi;
+      ['execSlidesPrimaryColor','execSlidesAccentColor','execSlidesBackgroundColor'].forEach((id, i) => {
+        const input = document.getElementById(id);
+        if (input) input.value = p[i];
+      });
+    }
+  });
+
+  window.getExecSelectedPeriod = function () {
+    return window.__execSelectedPeriod ||
+      (document.querySelector('.exec-period-btn.active')?.getAttribute('data-period')) ||
+      'daily';
+  };
+
+  // تهيئة عند فتح الصفحة
+  window.addEventListener('spaViewRevisited', (e) => {
+    if (e?.detail?.route === 'exec-report') {
+      setPeriodUI(window.getExecSelectedPeriod());
+      if(typeof initExecComparisonControls==='function') initExecComparisonControls();
+      const modeSelect = document.getElementById('execSlidesMode');
+      const templateInput = document.getElementById('execSlidesTemplateId');
+      if (modeSelect && templateInput) templateInput.disabled = modeSelect.value !== 'template';
+    }
+  });
+})();

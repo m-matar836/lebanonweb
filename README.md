@@ -1,1 +1,25 @@
 # lebanonweb\n\n## V101 — إصلاح دورة حفظ السلفة\n- إصلاح استدعاء الإشعار: استخدام `window.showToast` بدلاً من `window.notify` غير المعرّفة.\n- جعل فشل الإشعار غير قادر على تعطيل تفريغ نموذج السلفة وتحديث سجلها بعد تأكيد الحفظ.\n- رفع إصدار Service Worker لإجبار المتصفح على تنزيل الملفات المعدّلة.\n
+
+## Google Slides الذكي
+
+الوضع الافتراضي في صفحة التقرير التنفيذي هو `adaptive`. يدعم إنشاء الشرائح من بيانات التقرير، تقسيم الجداول تلقائيًا، تخصيص الهوية والألوان والكثافة والأقسام، وربط الإعلانات بالحملات. راجع `DYNAMIC-GOOGLE-SLIDES-ENGINE-AR.md` قبل النشر.
+
+اختبار المشروع: `npm test` (18 اختبارًا حاليًا). يلزم نشر `Code.gs` في مشروع Apps Script نفسه وتفويض Slides وDrive حتى يتم إنشاء عروض حقيقية في حساب Google المرتبط.
+
+
+## Adaptive Presentation Upgrade v111
+- Four selectable report layouts: Executive, Analytics, Editorial, and Modern.
+- Automatically generated editable shape-based charts for revenue, governorates, products, and ads.
+- Empty sections and empty tables are skipped instead of producing blank slides.
+- Compare two dates, two months, or two years from the Executive Report Center.
+- PowerPoint export uses the same generated Slides presentation, keeping PPTX and Google Slides consistent.
+
+
+## Adaptive Pro Presentation v111
+- Four selectable slide compositions (Executive, Analytics, Editorial, Modern) with separate visual layouts and palettes.
+- Editable shape-based charts are generated only when numeric data is available.
+- Empty sections and empty table pages are omitted automatically.
+- Compare two individual dates, two calendar months, or two years; the deck displays period values and relative change.
+- Google Slides and PPTX use the same generated presentation to keep content and visuals consistent.
+- PowerPoint generation is routed through the same server-side Adaptive Slides engine; the old browser-only PPTX renderer is no longer used by the export button.
+- Validation: `npm test` (18 tests), JavaScript syntax checks, and duplicate HTML ID check.
