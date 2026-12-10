@@ -16,7 +16,56 @@ async function handleDashboardPage() {
     }
 
     let db = null;
-    try { db = await getDbData(); } catch (e) { db = { locations: [], products: {}, employees: [] }; }
+    try { db = await getDbData(); } catch (e) { db = { locations: [], products: {}, employees: [], currency: 'USD', reportSettings: { currency: 'USD' } }; }
+
+    // Currency is always sourced from ReportSettings (getInitialData / getDashboardData).
+    let dashboardCurrencyRaw = String(db.currency || (db.reportSettings && db.reportSettings.currency) || 'USD').trim();
+    let dashboardCurrencyCode = normalizeDashboardCurrencyCode(dashboardCurrencyRaw);
+    let dashboardCurrencySymbol = (typeof setAppCurrencyFromSettings === 'function')
+        ? setAppCurrencyFromSettings(db)
+        : ((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol(db) : '$');
+
+    function normalizeDashboardCurrencyCode(value) {
+        const raw = String(value || '').trim();
+        const upper = raw.toUpperCase();
+        const aliases = {
+            '$':'USD','US$':'USD','USD':'USD','دولار':'USD','دولار أمريكي':'USD','دولار امريكي':'USD',
+            'ل.ل':'LBP','LBP':'LBP','ليرة لبنانية':'LBP',
+            'ل.س':'SYP','SYP':'SYP','ليرة سورية':'SYP',
+            '€':'EUR','EUR':'EUR','يورو':'EUR', '£':'GBP','GBP':'GBP'
+        };
+        return aliases[upper] || aliases[raw] || upper;
+    }
+    function setDashboardCurrency(source) {
+        const raw = String((source && source.currency) || (source && source.reportSettings && source.reportSettings.currency) || dashboardCurrencyRaw || 'USD').trim();
+        if (!raw || raw.toUpperCase() === 'UNVERIFIED') return;
+        dashboardCurrencyRaw = raw;
+        dashboardCurrencyCode = normalizeDashboardCurrencyCode(raw);
+        dashboardCurrencySymbol = (typeof setAppCurrencyFromSettings === 'function')
+            ? setAppCurrencyFromSettings({ currency: raw })
+            : ((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol(raw) : raw);
+    }
+    function isDashboardSaleEligible(sale) {
+        const rawCurrency = String(sale && sale.currency || '').trim();
+        if (!rawCurrency || rawCurrency.toUpperCase() === 'UNVERIFIED') return false;
+        if (normalizeDashboardCurrencyCode(rawCurrency) !== dashboardCurrencyCode) return false;
+        const method = String(sale && sale.paymentMethod || 'cash').trim().toLowerCase();
+        return !method || ['cash','كاش','نقدي','نقداً','نقدا'].includes(method);
+    }
+    function dashboardSaleAmount(sale) {
+        if (!isDashboardSaleEligible(sale)) return 0;
+        return (Number(sale.price) || 0) * (Number(sale.quantity) || 0);
+    }
+    function dashboardSaleQuantity(sale) {
+        return isDashboardSaleEligible(sale) ? (Number(sale.quantity) || 0) : 0;
+    }
+    function dashboardReportSales(report) {
+        return (Array.isArray(report && report.sales) ? report.sales : []).reduce((sum, sale) => sum + dashboardSaleAmount(sale), 0);
+    }
+    function dashboardReportQuantity(report) {
+        return (Array.isArray(report && report.sales) ? report.sales : []).reduce((sum, sale) => sum + dashboardSaleQuantity(sale), 0);
+    }
+    const moneyText = (amount, decimals = 2) => `${(Number(amount) || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} ${dashboardCurrencySymbol}`;
 
     // V73: Chart.js صارت تُجلب عند فتح هذه الشاشة (كانت تُنزَّل مع كل فتح
     // للتطبيق). الانتظار هنا شرط أن ترسم الرسوم فعلاً: كل مواضع `new Chart`
@@ -89,8 +138,7 @@ async function handleDashboardPage() {
             const inCur = ts >= curStart && ts <= todayStart + dayMs - 1;
             const inPrev = ts >= prevStart && ts <= prevEnd;
             if (!inCur && !inPrev) return;
-            let sales = 0;
-            (r.sales || []).forEach(s => sales += (Number(s.price) || 0) * (Number(s.quantity) || 0));
+            const sales = dashboardReportSales(r);
             if (r.createdByName) { if (inCur) curEmployees.add(r.createdByName); if (inPrev) prevEmployees.add(r.createdByName); }
             if (inCur) { curReports++; curSales += sales; }
             if (inPrev) { prevReports++; prevSales += sales; }
@@ -107,22 +155,12 @@ async function handleDashboardPage() {
     //  V50: خريطة لبنان الحرارية + تنبيهات ذكية + الموجز الأسبوعي
     // ===================================================================
     const dayMs50 = 86400000;
-    const LEBANON_GOVS = [
-        { key: 'عكار', x: 78, y: 20 },
-        { key: 'الشمال', x: 66, y: 42 },
-        { key: 'بعلبك الهرمل', x: 98, y: 92 },
-        { key: 'جبل لبنان', x: 52, y: 128 },
-        { key: 'بيروت', x: 40, y: 143 },
-        { key: 'البقاع', x: 80, y: 143 },
-        { key: 'النبطية', x: 40, y: 206 },
-        { key: 'الجنوب', x: 28, y: 226 }
-    ];
 
     const reportDateKey = (r) => String(r.date || '').slice(0, 10);
     const reportDateMs = (r) => { const k = reportDateKey(r); return /^\d{4}-\d{2}-\d{2}$/.test(k) ? new Date(k + 'T12:00:00').getTime() : 0; };
     const reportPointKey = (r) => [String(r.governorate || '').trim(), String(r.region || '').trim(), String(r.market || '').trim()].filter(Boolean).join(' | ');
-    const reportSalesSum = (r) => (r.sales || []).reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 0), 0);
-    const fmtShort = (v) => v >= 1000000 ? (v / 1000000).toFixed(1) + 'M' : v >= 1000 ? Math.round(v / 1000) + 'K' : Math.round(v).toString();
+    const reportSalesSum = (r) => dashboardReportSales(r);
+    const fmtShort = (v) => (v >= 1000000 ? (v / 1000000).toFixed(1) + 'M' : v >= 1000 ? Math.round(v / 1000) + 'K' : Math.round(v).toString()) + ' ' + dashboardCurrencySymbol;
 
     const windowReportsByRange = (reports, range) => {
         const days = range === 'all' ? null : (Number(range) || 30);
@@ -134,44 +172,6 @@ async function handleDashboardPage() {
             return ms && ms >= start;
         });
     };
-
-    function renderLebanonMap(reports) {
-        const wrap = document.getElementById('lebanonMapWrap');
-        if (!wrap) return;
-        const sums = new Map();
-        (reports || []).forEach(r => {
-            const g = String(r.governorate || '').trim();
-            if (!g) return;
-            const hit = LEBANON_GOVS.find(x => g.includes(x.key) || x.key.includes(g));
-            if (!hit) return;
-            sums.set(hit.key, (sums.get(hit.key) || 0) + reportSalesSum(r));
-        });
-        const max = Math.max(...[...sums.values(), 1]);
-        const ramp = (t) => {
-            t = Math.max(0, Math.min(1, t));
-            const stops = [[224, 231, 255], [129, 140, 248], [79, 70, 229], [124, 58, 237]];
-            const seg = t * (stops.length - 1);
-            const i = Math.min(stops.length - 2, Math.floor(seg));
-            const f = seg - i;
-            const a = stops[i], b = stops[i + 1];
-            return `rgb(${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)})`;
-        };
-        const dots = LEBANON_GOVS.map(v => {
-            const value = sums.get(v.key) || 0;
-            const t = value ? value / max : 0;
-            const r = value ? (6 + 9 * Math.sqrt(t)).toFixed(1) : 4;
-            let dy = (v.key === 'بيروت' || v.key === 'جبل لبنان') ? -18 : -13;
-            if (v.y < 30) dy = -13; 
-            const labelY = v.y + dy;
-            return `<circle class="gov-dot" cx="${v.x}" cy="${v.y}" r="${r}" fill="${value ? ramp(t) : '#cbd5e1'}" opacity="${value ? .95 : .5}"><title>${v.key}: ${value ? fmtShort(value) + ' ' + ((typeof getAppCurrencySymbol === 'function') ? getAppCurrencySymbol() : '$') : 'لا مبيعات في الفترة'}</title></circle>
-            <text class="gov-label" x="${v.x}" y="${labelY}" text-anchor="middle">${v.key}</text>
-            ${value ? `<text class="gov-value" x="${v.x}" y="${labelY + 14}" text-anchor="middle">${fmtShort(value)}</text>` : ''}`;
-        }).join('');
-        wrap.innerHTML = `<svg id="lebanonHeatmap" viewBox="0 0 150 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="خريطة لبنان الحرارية للمبيعات حسب المحافظة">
-<path d="M82 10 C74 22 64 40 58 62 C53 80 48 100 44 122 C41 140 38 168 40 190 C41 208 38 224 36 238 C34 248 44 252 54 246 C64 240 66 226 72 212 C78 198 88 186 96 172 C104 158 112 146 118 132 C124 118 126 100 122 84 C118 68 110 52 100 38 C93 26 88 14 82 10 Z" fill="var(--primary-tint)" stroke="var(--primary)" stroke-opacity=".35" stroke-width="1.2"/>
-${dots}
-</svg>`;
-    }
 
     function computeAnomalies(windowed, all, range) {
         const list = [];
@@ -238,7 +238,7 @@ ${dots}
         windowed.forEach(r => {
             const sum = reportSalesSum(r);
             totalSales += sum;
-            (r.sales || []).forEach(s => { totalQty += Number(s.quantity) || 0; });
+            totalQty += dashboardReportQuantity(r);
             if (r.campaign) campaigns.add(String(r.campaign));
             const pk = reportPointKey(r);
             if (pk) perPoint.set(pk, (perPoint.get(pk) || 0) + sum);
@@ -258,7 +258,7 @@ ${dots}
         lines.push(`📊 الموجز الأسبوعي — ${daysLabels[0] || ''} إلى ${daysLabels[daysLabels.length - 1] || ''}`);
         lines.push('━━━━━━━━━━━━━━━━━━');
         lines.push(`• عدد التقارير: ${windowed.length}`);
-        lines.push(`• إجمالي المبيعات: ${totalSales.toLocaleString('en-US')} ل.ل`);
+        lines.push(`• إجمالي المبيعات: ${moneyText(totalSales, 2)}`);
         lines.push(`• إجمالي الكميات المباعة: ${totalQty.toLocaleString('en-US')}`);
         lines.push(`• الحملات المنفذة: ${campaigns.size ? [...campaigns].join('، ') : 'لا يوجد'}`);
         lines.push('');
@@ -282,7 +282,7 @@ ${dots}
     function renderIntelligence(allReports, range) {
         if (!allReports) return;
         const windowed = windowReportsByRange(allReports, range);
-        renderLebanonMap(windowed);
+        // تم حذف الخريطة من صفحة التحليلات؛ تبقى التنبيهات والتحليلات النصية فقط.
         renderAnomalies(windowed, allReports, range);
     }
 
@@ -296,8 +296,8 @@ ${dots}
             let promoters = Array.isArray(r.promoters) ? r.promoters.filter(Boolean).map(p => String(p).trim()) : [];
             if (!promoters.length && r.createdByName) promoters = [String(r.createdByName).trim()];
             if (!promoters.length) return;
-            const qty = (r.sales || []).reduce((s, x) => s + (Number(x.quantity) || 0), 0);
-            const value = (r.sales || []).reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 0), 0);
+            const qty = dashboardReportQuantity(r);
+            const value = dashboardReportSales(r);
             promoters.forEach(n => {
                 if (!n || n === 'غير محدد') return;
                 const rec = stats.get(n) || { points: 0, qty: 0, value: 0 };
@@ -313,7 +313,7 @@ ${dots}
             return;
         }
         body.innerHTML = rows.map(([name, s]) =>
-            `<tr><td>${escapeHtmlGlobal(name)}</td><td>${s.points}</td><td>${s.qty}</td><td>${s.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>`
+            `<tr><td>${escapeHtmlGlobal(name)}</td><td>${s.points}</td><td>${s.qty}</td><td>${moneyText(s.value, 2)}</td></tr>`
         ).join('');
     }
 
@@ -384,6 +384,7 @@ ${dots}
                 role: String(currentUser.role || '')
             });
             if (data && data.status === 'success' && data.kpis) {
+                setDashboardCurrency(data);
                 statsCache = data;
                 statsCacheTs = Date.now();
                 return data;
@@ -398,6 +399,7 @@ ${dots}
     // V59: عرض موحّد — مسار الخادم أو التجميع المحلي + التنبيهات/الخريطة من نفس القائمة.
     function renderAllView(stats, allReports, campaign, range) {
         const reports = Array.isArray(allReports) ? allReports : [];
+        if (stats && stats.currency) setDashboardCurrency(stats);
         if (stats && !campaign) {
             renderFromServerStats(stats, reports);
         } else {
@@ -435,7 +437,7 @@ ${dots}
         const kpiEmployees = document.getElementById('kpiActiveEmployees');
         const kpiProducts = document.getElementById('kpiTotalProducts');
         if (kpiReports) kpiReports.textContent = kpis.totalReports || 0;
-        if (kpiSales) kpiSales.textContent = (kpis.totalSales || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (kpiSales) kpiSales.textContent = moneyText(kpis.totalSales || 0, 2);
         if (kpiEmployees) kpiEmployees.textContent = kpis.activeEmployees || 0;
         if (kpiProducts) kpiProducts.textContent = Object.values(db.products || {}).flat().length || 0;
 
@@ -451,8 +453,8 @@ ${dots}
                 data: {
                     labels: stats.daily.map(d => String(d.date).slice(5)),
                     datasets: [{
-                        label: 'المبيعات (بالمليون)',
-                        data: stats.daily.map(d => (d.value || 0) / 1000000),
+                        label: `المبيعات (${dashboardCurrencySymbol})`,
+                        data: stats.daily.map(d => Number(d.value) || 0),
                         borderColor: '#6366f1',
                         backgroundColor: (c) => verticalGradient(c.chart.ctx, c.chart.chartArea, 'rgba(99,102,241,.3)', 'rgba(99,102,241,.02)'),
                         fill: true,
@@ -465,7 +467,7 @@ ${dots}
                         pointBorderWidth: 2
                     }]
                 },
-                options: baseChartOptions('إجمالي المبيعات اليومية بالل.ل', textColor(), gridColor())
+                options: baseChartOptions(`إجمالي المبيعات اليومية (${dashboardCurrencySymbol})`, textColor(), gridColor(), dashboardCurrencySymbol)
             });
         }
 
@@ -494,8 +496,8 @@ ${dots}
                 data: {
                     labels: stats.governorates.map(g => g.label),
                     datasets: [{
-                        label: 'المبيعات بالمليون',
-                        data: stats.governorates.map(g => Math.round((g.value / 1000000) * 100) / 100),
+                        label: `المبيعات (${dashboardCurrencySymbol})`,
+                        data: stats.governorates.map(g => Number(g.value) || 0),
                         backgroundColor: (c) => verticalGradient(c.chart.ctx, c.chart.chartArea, 'rgba(16,185,129,.6)', 'rgba(16,185,129,.05)'),
                         borderColor: '#10b981',
                         borderWidth: 1,
@@ -503,7 +505,7 @@ ${dots}
                         maxBarThickness: 34
                     }]
                 },
-                options: baseChartOptions('المبيعات بالمليون الليرة', textColor(), gridColor())
+                options: baseChartOptions(`المبيعات حسب المحافظة (${dashboardCurrencySymbol})`, textColor(), gridColor(), dashboardCurrencySymbol)
             });
         }
 
@@ -514,7 +516,7 @@ ${dots}
             const totalSales = list.reduce((s, e) => s + (e.sales || 0), 0);
             body.innerHTML = list.length ? list.map(e => {
                 const pct = totalSales ? Math.round((e.sales / totalSales) * 100) : 0;
-                return `<tr><td><span class="fw-bold">${escapeHtmlGlobal(e.name)}</span></td><td>${e.reports || 0}</td><td>${(e.sales || 0).toLocaleString('en-US', { minimumFractionDigits: 0 })} <span class="badge bg-secondary ms-1">${pct}%</span></td></tr>`;
+                return `<tr><td><span class="fw-bold">${escapeHtmlGlobal(e.name)}</span></td><td>${e.reports || 0}</td><td>${moneyText(e.sales || 0, 2)} <span class="badge bg-secondary ms-1">${pct}%</span></td></tr>`;
             }).join('') : '<tr><td colspan="3" class="text-center text-muted py-4">لا توجد بيانات</td></tr>';
         }
     }
@@ -530,10 +532,8 @@ ${dots}
         let totalSales = 0, totalQty = 0;
         const employeesSet = new Set();
         filtered.forEach(r => {
-            (r.sales || []).forEach(s => {
-                totalSales += (Number(s.price) || 0) * (Number(s.quantity) || 0);
-                totalQty += Number(s.quantity) || 0;
-            });
+            totalSales += dashboardReportSales(r);
+            totalQty += dashboardReportQuantity(r);
             if (r.createdByName) employeesSet.add(r.createdByName);
         });
         const kpiReports = document.getElementById('kpiTotalReports');
@@ -541,7 +541,7 @@ ${dots}
         const kpiEmployees = document.getElementById('kpiActiveEmployees');
         const kpiProducts = document.getElementById('kpiTotalProducts');
         if (kpiReports) kpiReports.textContent = filtered.length || 0;
-        if (kpiSales) kpiSales.textContent = totalSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (kpiSales) kpiSales.textContent = moneyText(totalSales, 2);
         if (kpiEmployees) kpiEmployees.textContent = employeesSet.size || 0;
         if (kpiProducts) kpiProducts.textContent = Object.values(db.products || {}).flat().length || 0;
 
@@ -549,19 +549,19 @@ ${dots}
         const today = new Date();
         const rangeDays = range && range !== 'all' ? Math.min(Math.max(Math.round(Number(range)) || 30, 1), 90) : 90;
         for (let i = rangeDays - 1; i >= 0; i--) { const d = new Date(today); d.setDate(d.getDate() - i); dailyMap.set(d.toISOString().slice(0,10), 0); }
-        filtered.forEach(r => { const key = String(r.date || '').slice(0,10); if (dailyMap.has(key)) { let sum=0; (r.sales||[]).forEach(s=>sum+=(Number(s.price)||0)*(Number(s.quantity)||0)); dailyMap.set(key,(dailyMap.get(key)||0)+sum); } });
+        filtered.forEach(r => { const key = String(r.date || '').slice(0,10); if (dailyMap.has(key)) dailyMap.set(key, (dailyMap.get(key) || 0) + dashboardReportSales(r)); });
 
         const dailyCtx = document.getElementById('chartDailySales');
         if (dailyCtx && typeof Chart !== 'undefined') {
             charts.daily = new Chart(dailyCtx.getContext('2d'), {
                 type: 'line',
-                data: { labels: [...dailyMap.keys()].map(k=>k.slice(5)), datasets: [{ label:'المبيعات (بالمليون)', data:[...dailyMap.values()].map(v=>v/1000000), borderColor:'#6366f1', backgroundColor:(c)=>verticalGradient(c.chart.ctx, c.chart.chartArea, 'rgba(99,102,241,.3)', 'rgba(99,102,241,.02)'), fill:true, tension:.42, borderWidth:2.5, pointRadius:3, pointHoverRadius:7, pointBackgroundColor:'#fff', pointBorderColor:'#6366f1', pointBorderWidth:2 }] },
-                options: baseChartOptions('إجمالي المبيعات اليومية بالل.ل', txt(), grd())
+                data: { labels: [...dailyMap.keys()].map(k=>k.slice(5)), datasets: [{ label:`المبيعات (${dashboardCurrencySymbol})`, data:[...dailyMap.values()], borderColor:'#6366f1', backgroundColor:(c)=>verticalGradient(c.chart.ctx, c.chart.chartArea, 'rgba(99,102,241,.3)', 'rgba(99,102,241,.02)'), fill:true, tension:.42, borderWidth:2.5, pointRadius:3, pointHoverRadius:7, pointBackgroundColor:'#fff', pointBorderColor:'#6366f1', pointBorderWidth:2 }] },
+                options: baseChartOptions(`إجمالي المبيعات اليومية (${dashboardCurrencySymbol})`, txt(), grd(), dashboardCurrencySymbol)
             });
         }
 
         const campMap = new Map();
-        filtered.forEach(r => { const c=String(r.campaign||'غير محدد'); let sum=0; (r.sales||[]).forEach(s=>sum+=(Number(s.price)||0)*(Number(s.quantity)||0)); campMap.set(c,(campMap.get(c)||0)+sum); });
+        filtered.forEach(r => { const c=String(r.campaign||'غير محدد'); campMap.set(c,(campMap.get(c)||0)+dashboardReportSales(r)); });
         const pieCtx = document.getElementById('chartCampaignPie');
         if (pieCtx && typeof Chart !== 'undefined') {
             const d=[...campMap.entries()];
@@ -569,11 +569,11 @@ ${dots}
         }
 
         const govMap = new Map();
-        filtered.forEach(r => { const g=String(r.governorate||'غير محدد'); let sum=0; (r.sales||[]).forEach(s=>sum+=(Number(s.price)||0)*(Number(s.quantity)||0)); govMap.set(g,(govMap.get(g)||0)+sum); });
+        filtered.forEach(r => { const g=String(r.governorate||'غير محدد'); govMap.set(g,(govMap.get(g)||0)+dashboardReportSales(r)); });
         const govCtx = document.getElementById('chartGovernorateBar');
         if (govCtx && typeof Chart !== 'undefined') {
             const d=[...govMap.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10);
-            charts.gov = new Chart(govCtx.getContext('2d'), { type:'bar', data:{ labels:d.map(([k])=>k), datasets:[{ label:'المبيعات', data:d.map(([,v])=>Math.round(v/1000000*100)/100), backgroundColor:(c)=>verticalGradient(c.chart.ctx, c.chart.chartArea, 'rgba(16,185,129,.6)', 'rgba(16,185,129,.05)'), borderColor:'#10b981', borderWidth:1, borderRadius:6, maxBarThickness:34 }] }, options: baseChartOptions('المبيعات بالمليون الليرة', txt(), grd()) });
+            charts.gov = new Chart(govCtx.getContext('2d'), { type:'bar', data:{ labels:d.map(([k])=>k), datasets:[{ label:`المبيعات (${dashboardCurrencySymbol})`, data:d.map(([,v])=>v), backgroundColor:(c)=>verticalGradient(c.chart.ctx, c.chart.chartArea, 'rgba(16,185,129,.6)', 'rgba(16,185,129,.05)'), borderColor:'#10b981', borderWidth:1, borderRadius:6, maxBarThickness:34 }] }, options: baseChartOptions(`المبيعات حسب المحافظة (${dashboardCurrencySymbol})`, txt(), grd(), dashboardCurrencySymbol) });
         }
 
         renderEmployeePerformance(filtered, db);
@@ -588,7 +588,7 @@ ${dots}
             const e = map.get(name);
             e.reports++;
             let sum = 0;
-            (r.sales || []).forEach(s => sum += (Number(s.price) || 0) * (Number(s.quantity) || 0));
+            sum += dashboardReportSales(r);
             e.sales += sum;
         });
         const list = [...map.values()].sort((a,b) => b.sales - a.sales).slice(0, 15);
@@ -610,12 +610,12 @@ ${dots}
             return `<tr>
                 <td><span class="fw-bold">${escapeHtmlGlobal(e.name)}</span>${dbProducts ? `<span class="text-muted small"> (${dbProducts} مادة)</span>` : ''}</td>
                 <td>${e.reports}</td>
-                <td>${e.sales.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} <span class="badge bg-secondary ms-1">${pct}%</span></td>
+                <td>${moneyText(e.sales, 2)} <span class="badge bg-secondary ms-1">${pct}%</span></td>
             </tr>`;
         }).join('');
     }
 
-    function baseChartOptions(title, textColor, gridColor) {
+    function baseChartOptions(title, textColor, gridColor, moneySymbol = '') {
         return {
             responsive: true,
             maintainAspectRatio: false,
@@ -641,6 +641,7 @@ ${dots}
                 },
                 tooltip: {
                     rtl: true,
+                    callbacks: moneySymbol ? { label: (ctx) => `${String(ctx.dataset.label || 'المبيعات').replace(/\s*\([^)]*\)\s*$/, '')}: ${Number(ctx.parsed.y ?? ctx.parsed ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${moneySymbol}` } : undefined,
                     backgroundColor: 'rgba(13, 19, 38, .92)',
                     titleColor: '#e7ecf7',
                     bodyColor: '#c3cde0',
@@ -660,7 +661,7 @@ ${dots}
                     grid: { color: gridColor }
                 },
                 y: {
-                    ticks: { color: textColor, font: { family: 'inherit' } },
+                    ticks: { color: textColor, font: { family: 'inherit' }, callback: moneySymbol ? (value) => `${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${moneySymbol}` : undefined },
                     grid: { color: gridColor }
                 }
             }
@@ -686,6 +687,7 @@ ${dots}
                 },
                 tooltip: {
                     rtl: true,
+                    callbacks: { label: (ctx) => `${ctx.label || ''}: ${Number(ctx.parsed || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${dashboardCurrencySymbol}` },
                     backgroundColor: 'rgba(13, 19, 38, .92)',
                     titleColor: '#e7ecf7',
                     bodyColor: '#c3cde0',
@@ -869,62 +871,70 @@ ${dots}
         downloadTextFile(`weekly_summary_${new Date().toISOString().slice(0, 10)}.txt`, output.value, 'text/plain');
     });
 
-    const exportBtn = document.getElementById('exportDashboardCSV');
-    exportBtn?.addEventListener('click', async () => {
-        const reports = await loadReports();
-        const campaign = campaignFilter?.value || '';
-        const filtered = campaign ? reports.filter(r => String(r.campaign || '') === campaign) : reports;
-        const csv = reportsToCSV(filtered);
-        downloadTextFile(`reports_${campaign || 'all'}_${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv');
-        showToast('تم تصدير CSV بنجاح.');
-    });
-
-    // V61: تصدير Excel للوحة التحليلات — تحميل xlsx من CDN عند الطلب.
-    const exportXlsxBtn = document.getElementById('exportDashboardXLSX');
-    exportXlsxBtn?.addEventListener('click', async () => {
-        if (!navigator.onLine) { showToast('تصدير Excel يتطلب اتصالاً بالإنترنت، استخدم CSV.', true); return; }
-        exportXlsxBtn.disabled = true;
-        exportXlsxBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ التحضير...';
-        try {
-            const XLSX = await loadXlsxLibrary();
-            if (!XLSX) { showToast('تعذر تحميل مكتبة Excel.', true); return; }
+    // تصدير بيانات التحليلات مخصص لحساب admin فقط؛ لا نربط handlers للمستخدمين الآخرين.
+    const exportCardWrap = document.getElementById('dashboardExportCardWrap');
+    if (role === 'admin' && exportCardWrap) {
+        exportCardWrap.classList.remove('d-none');
+        const exportBtn = document.getElementById('exportDashboardCSV');
+        exportBtn?.addEventListener('click', async () => {
             const reports = await loadReports();
             const campaign = campaignFilter?.value || '';
             const filtered = campaign ? reports.filter(r => String(r.campaign || '') === campaign) : reports;
-            if (!filtered.length) { showToast('لا توجد بيانات للتصدير.', true); return; }
-            // أعمدة موازية لتصدير CSV — القيم كنص مع توجيه الخلايا نحو اليمين.
-            const headers = ['رقم التقرير','التاريخ','الحملة','الحدث','المحافظة','المنطقة','المحل','المشرف','المنسق','تبعية الجرد','عدد الأيام','الوقت من','الوقت إلى','هاتف','المبيعات','الكمية','عدد المبيعات','المصاريف','عدد المصاريف','ملاحظات','أنشئ بواسطة','تاريخ الإنشاء'];
-            const aoa = [headers];
-            filtered.forEach(r => {
-                let salesTotal = 0, salesQty = 0, salesCount = 0;
-                (r.sales || []).forEach(s => {
-                    salesTotal += (Number(s.price) || 0) * (Number(s.quantity) || 0);
-                    salesQty += Number(s.quantity) || 0;
-                    salesCount++;
+            const csv = reportsToCSV(filtered, { currencyCode: dashboardCurrencyCode, currencySymbol: dashboardCurrencySymbol });
+            downloadTextFile(`reports_${campaign || 'all'}_${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv');
+            showToast('تم تصدير CSV بنجاح.');
+        });
+
+        // V61: تصدير Excel للوحة التحليلات — تحميل xlsx من CDN عند الطلب.
+        const exportXlsxBtn = document.getElementById('exportDashboardXLSX');
+        exportXlsxBtn?.addEventListener('click', async () => {
+            if (!navigator.onLine) { showToast('تصدير Excel يتطلب اتصالاً بالإنترنت، استخدم CSV.', true); return; }
+            exportXlsxBtn.disabled = true;
+            exportXlsxBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جارٍ التحضير...';
+            try {
+                const XLSX = await loadXlsxLibrary();
+                if (!XLSX) { showToast('تعذر تحميل مكتبة Excel.', true); return; }
+                const reports = await loadReports();
+                const campaign = campaignFilter?.value || '';
+                const filtered = campaign ? reports.filter(r => String(r.campaign || '') === campaign) : reports;
+                if (!filtered.length) { showToast('لا توجد بيانات للتصدير.', true); return; }
+                // أعمدة موازية لتصدير CSV — القيم كنص مع توجيه الخلايا نحو اليمين.
+                const headers = ['رقم التقرير','التاريخ','الحملة','الحدث','المحافظة','المنطقة','المحل','المشرف','المنسق','تبعية الجرد','عدد الأيام','الوقت من','الوقت إلى','هاتف',`المبيعات (${dashboardCurrencyCode})`,'الكمية','عدد أسطر المبيعات المؤكدة','المصاريف','عدد المصاريف','ملاحظات','أنشئ بواسطة','تاريخ الإنشاء'];
+                const aoa = [headers];
+                filtered.forEach(r => {
+                    let salesTotal = 0, salesQty = 0, salesCount = 0;
+                    (r.sales || []).forEach(s => {
+                        if (!isDashboardSaleEligible(s)) return;
+                        salesTotal += (Number(s.price) || 0) * (Number(s.quantity) || 0);
+                        salesQty += Number(s.quantity) || 0;
+                        salesCount++;
+                    });
+                    let expenseTotal = 0, expenseCount = 0;
+                    (r.expenses || []).forEach(e => { expenseTotal += Number(e.quantity) || 0; expenseCount++; });
+                    aoa.push([
+                        String(r.id ?? ''), r.date, r.campaign, r.event, r.governorate, r.region, r.market,
+                        r.supervisor, r.coordinator, r.inventoryDependency, r.eventDays, r.timeFrom, r.timeTo,
+                        r.phoneNumber, salesTotal, salesQty, salesCount, expenseTotal, expenseCount,
+                        r.notes, r.createdByName, r.createdAt
+                    ].map(v => String(v ?? '')));
                 });
-                let expenseTotal = 0, expenseCount = 0;
-                (r.expenses || []).forEach(e => { expenseTotal += Number(e.quantity) || 0; expenseCount++; });
-                aoa.push([
-                    String(r.id ?? ''), r.date, r.campaign, r.event, r.governorate, r.region, r.market,
-                    r.supervisor, r.coordinator, r.inventoryDependency, r.eventDays, r.timeFrom, r.timeTo,
-                    r.phoneNumber, salesTotal, salesQty, salesCount, expenseTotal, expenseCount,
-                    r.notes, r.createdByName, r.createdAt
-                ].map(v => String(v ?? '')));
-            });
-            const ws = XLSX.utils.aoa_to_sheet(aoa);
-            ws['!cols'] = headers.map((h, i) => ({ wch: h === 'رقم التقرير' ? 14 : h === 'ملاحظات' ? 30 : i ? 16 : 14 }));
-            if (!ws['!dir']) ws['!dir'] = 'rtl';
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'تقارير');
-            XLSX.writeFile(wb, `reports_${campaign || 'all'}_${new Date().toISOString().slice(0,10)}.xlsx`);
-            showToast('تم تصدير Excel بنجاح.');
-        } catch (e) {
-            showToast('تعذر تصدير Excel: ' + (e.message || e), true);
-        } finally {
-            exportXlsxBtn.disabled = false;
-            exportXlsxBtn.innerHTML = '<i class="fa-solid fa-file-excel me-1"></i>تصدير Excel';
-        }
-    });
+                const ws = XLSX.utils.aoa_to_sheet(aoa);
+                ws['!cols'] = headers.map((h, i) => ({ wch: h === 'رقم التقرير' ? 14 : h === 'ملاحظات' ? 30 : i ? 16 : 14 }));
+                if (!ws['!dir']) ws['!dir'] = 'rtl';
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, 'تقارير');
+                XLSX.writeFile(wb, `reports_${campaign || 'all'}_${new Date().toISOString().slice(0,10)}.xlsx`);
+                showToast('تم تصدير Excel بنجاح.');
+            } catch (e) {
+                showToast('تعذر تصدير Excel: ' + (e.message || e), true);
+            } finally {
+                exportXlsxBtn.disabled = false;
+                exportXlsxBtn.innerHTML = '<i class="fa-solid fa-file-excel me-1"></i>تصدير Excel';
+            }
+        });
+    } else if (exportCardWrap) {
+        exportCardWrap.classList.add('d-none');
+    }
 
     // V44: أرشفة التقارير القديمة — متاحة فقط لحساب admin (عملية شاملة على كل التقارير
     // بغض النظر عن الفريق، فلا معنى لإتاحتها لحساب manager).

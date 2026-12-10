@@ -137,6 +137,10 @@ function showSessionWarning(durationMs) {
 async function forceLogout(message) {
     clearTimeout(sessionTimer);
     clearTimeout(sessionWarningTimer);
+    const expiredToken = getAppToken();
+    if (expiredToken) apiPost('logout', { token: expiredToken }).catch(() => {});
+    clearAppToken();
+    clearCsrfToken();
     // The page's own caches are cleared below, but the service worker's API
     // cache is a separate store that would keep answering with this user's
     // responses to whoever opens the app next. Started now, awaited before the
@@ -164,7 +168,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx8Ym80nxTV9-cnNFvIR5XfSjJlcdhWOrVwQ9piKTecgnrKcdh41PdAauIu2gmfNofZ/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxIdMJUfqVD8H9WOl43Cj5fIQ1NfhDBC1QdJHHcRvCncOzXsvgvLXUwBE9Uo8O3mpXV/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -336,6 +340,7 @@ async function handleAuthExpired() {
     if (authExpiryHandled) return;
     authExpiryHandled = true;
     clearAppToken();
+    if (typeof clearCsrfToken === 'function') clearCsrfToken();
     localStorage.removeItem('currentUser');
     sessionStorage.removeItem('currentUser');
     localStorage.removeItem('loginTimestamp');
@@ -706,10 +711,20 @@ function apiGet(action, params = {}) {
     if (csrfToken) query.set('csrfToken', csrfToken);
     query.set('_', String(Date.now()));
     const url = `${SCRIPT_URL}?${query.toString()}`;
-    const req = !window.jQuery
-        ? fetch(url, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        : $.ajax({ url, method: 'GET', dataType: 'json', cache: false, timeout: 120000 })
+    // صلاحيات الإقلاع يجب ألا تحبس الشاشة البيضاء لمدة دقيقتين إذا تعذر اتصال Apps Script.
+    // باقي الطلبات تحتفظ بمهلة v114 الأصلية.
+    const requestTimeoutMs = action === 'getMyPagePermissions' ? 12000 : 120000;
+    let req;
+    if (!window.jQuery) {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => { if (controller) controller.abort(); }, requestTimeoutMs);
+        req = fetch(url, Object.assign({ cache: 'no-store' }, controller ? { signal: controller.signal } : {}))
+            .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .finally(() => clearTimeout(timer));
+    } else {
+        req = $.ajax({ url, method: 'GET', dataType: 'json', cache: false, timeout: requestTimeoutMs })
             .then(d => d, x => { throw new Error((x && (x.statusText || x.responseText)) || 'خطأ في الاتصال'); });
+    }
     return req.then(d => { detectAuthFailure(d); return d; });
 }
 
@@ -1277,6 +1292,7 @@ const SPA_ROUTES = {
     attendance: 'view-attendance',
     dashboard: 'view-dashboard',
     users: 'view-users',
+    'page-permissions': 'view-page-permissions',
     salary: 'view-salary',
     complaints: 'view-complaints',
     'complaints-opinion': 'view-complaints-opinion',
@@ -1285,7 +1301,8 @@ const SPA_ROUTES = {
     'monthly-plan': 'view-monthly-plan',
     'exec-report': 'view-exec-report',
     ads: 'view-ads',
-    'report-center': 'view-report-center'
+    'report-center': 'view-report-center',
+    notifications: 'view-notifications'
 };
 const SPA_TITLES = {
     login: 'تسجيل الدخول - لوحة التحكم',
@@ -1296,6 +1313,7 @@ const SPA_TITLES = {
     attendance: 'الدوام - لوحة التحكم',
     dashboard: 'التحليلات - لوحة التحكم',
     users: 'إدارة المستخدمين - لوحة التحكم',
+    'page-permissions': 'صلاحيات الصفحات - لوحة التحكم',
     salary: 'السلف المالية - لوحة التحكم',
     complaints: 'شكاوي والملاحظات - لوحة التحكم',
     'complaints-opinion': 'تبديل رأي - لوحة التحكم',
@@ -1304,7 +1322,8 @@ const SPA_TITLES = {
     'monthly-plan': 'الخطة الشهرية - لوحة التحكم',
     'exec-report': 'التقرير التشغيلي - HAMWI',
     ads: 'إدارة الإعلانات - HAMWI',
-    'report-center': 'مركز التقارير التحليلية - HAMWI'
+    'report-center': 'مركز التقارير التحليلية - HAMWI',
+    notifications: 'الإشعارات - لوحة التحكم'
 };
 const viewActivators = {};
 const viewMounted = {};
@@ -1314,16 +1333,89 @@ let currentRoute = null;
 function registerView(route, activator) { viewActivators[route] = activator; }
 
 function getStoredUser() {
-    try {
-        return JSON.parse(localStorage.getItem('currentUser')) || JSON.parse(sessionStorage.getItem('currentUser')) || null;
-    } catch (e) { return null; }
+    // اقرأ المخزنين بشكل مستقل: قيمة JSON تالفة في localStorage يجب ألا تمنع
+    // استعادة جلسة سليمة موجودة في sessionStorage بعد تحديث المتصفح.
+    const read = (storage) => {
+        try {
+            const raw = storage && storage.getItem('currentUser');
+            if (!raw) return null;
+            const value = JSON.parse(raw);
+            return value && typeof value === 'object' ? value : null;
+        } catch (e) { return null; }
+    };
+    return read(localStorage) || read(sessionStorage);
 }
 
-// حساب role="user" ومنصبه "مروج". المروج يملك الدوام والسلف المالية.
+function normalizedUserRole(user) {
+    return String(user && (user.role || user.systemRole) || '').trim().toLowerCase();
+}
+
+// حساب role="user" ومنصبه "مروج". صلاحياته الافتراضية الدوام والسلف،
+// ويمكن للإداري توسيعها أو تضييقها من صفحة صلاحيات الصفحات.
 function isPromoterAccount(u) {
-    const r = String(u?.role || '').trim().toLowerCase();
+    const r = normalizedUserRole(u);
     const jp = String(u?.jobPosition || '').trim();
     return r === 'user' && jp === 'مروج';
+}
+
+function defaultClientPagesForUser(user) {
+    const role = normalizedUserRole(user);
+    if (role === 'admin' || role === 'manager') return ['reports','expenses','history','movement','attendance','dashboard','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','exec-report','ads','report-center','users','page-permissions','notifications'];
+    if (role === 'auditor') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','notifications'];
+    if (isPromoterAccount(user)) return ['attendance','salary','notifications'];
+    return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','notifications'];
+}
+
+function userCanAccessAppPage(user, route) {
+    if (!user || !route || route === 'login') return !!user;
+    const role = normalizedUserRole(user);
+    if (role === 'admin') return true;
+    if (route === 'users' || route === 'page-permissions') return false;
+    // تبقى الشاشات الإدارية التسويقية خاضعة لصلاحية الدور الأصلية، بالإضافة إلى اختيار الصفحة.
+    if (['dashboard','exec-report','report-center'].includes(route) && !['admin','manager'].includes(role)) return false;
+    const pages = Array.isArray(user.allowedPages) ? user.allowedPages : defaultClientPagesForUser(user);
+    return pages.includes(route);
+}
+
+function persistCurrentUserRecord(user) {
+    try {
+        if (localStorage.getItem('currentUser')) localStorage.setItem('currentUser', JSON.stringify(user));
+        else sessionStorage.setItem('currentUser', JSON.stringify(user));
+    } catch (e) {}
+}
+
+let pagePermissionsRefreshPromise = null;
+function ensurePagePermissionsFresh(user) {
+    const fetchedAt = Number(user?.pagePermissionsFetchedAt || 0);
+    if (Array.isArray(user?.allowedPages) && Date.now() - fetchedAt < 60000) return Promise.resolve(user);
+    if (pagePermissionsRefreshPromise) return pagePermissionsRefreshPromise;
+    pagePermissionsRefreshPromise = apiGet('getMyPagePermissions', {}).then(result => {
+        if (!result || result.status !== 'success' || !Array.isArray(result.allowedPages)) throw new Error(result?.message || 'تعذر تحميل صلاحيات الصفحات');
+        const latest = getStoredUser();
+        // لا نعيد كتابة جلسة قديمة إذا انتهت صلاحيتها أثناء الطلب.
+        if (!latest || authExpiryHandled) return null;
+        latest.allowedPages = result.allowedPages;
+        latest.pagePermissionsExplicit = !!result.explicit;
+        latest.pagePermissionsFetchedAt = Number(result.fetchedAt) || Date.now();
+        if (result.role) {
+            latest.role = String(result.role).trim().toLowerCase();
+            latest.systemRole = latest.role;
+        }
+        if (result.jobPosition != null) latest.jobPosition = String(result.jobPosition);
+        persistCurrentUserRecord(latest);
+        return latest;
+    }).catch(err => {
+        // عند انتهاء الجلسة يجب أن تبقى بيانات الدخول ممسوحة؛ لا نُحيي مستخدماً قديماً.
+        const latest = getStoredUser();
+        if (!latest || authExpiryHandled || err?.code === 'unauthorized') return null;
+        // توافق رجعي في حال تعطل خدمة الصلاحيات فقط، مع الاحتفاظ بسلوك الدور الأصلي.
+        if (!Array.isArray(latest.allowedPages)) latest.allowedPages = defaultClientPagesForUser(latest);
+        latest.pagePermissionsFetchedAt = Date.now();
+        persistCurrentUserRecord(latest);
+        console.warn('Page permissions refresh:', err);
+        return latest;
+    }).finally(() => { pagePermissionsRefreshPromise = null; });
+    return pagePermissionsRefreshPromise;
 }
 
 function routeFromHash() {
@@ -1338,30 +1430,68 @@ function queryFromHash() {
 }
 
 function navigateTo(route) {
-    if (String(route).startsWith('#')) { location.hash = route; return; }
-    location.hash = '#/' + route;
+    const target = String(route).startsWith('#') ? String(route) : '#/' + String(route);
+    // نفّذ التوجيه فوراً أيضاً؛ لا نعتمد حصراً على hashchange الذي قد لا يصل
+    // في بعض حالات إعادة كتابة العنوان/الرجوع من واجهات SPA أو تبويبات الهاتف.
+    if (location.hash === target) { activateRoute(); return; }
+    location.hash = target;
+    activateRoute();
 }
 
-// الشاشة الرئيسية المناسبة للجلسة الحالية (المروج = الدوام، البقية = التقارير).
+// توحيد نقر روابط القائمة عبر الراوتر بدلاً من ترك المتصفح يتعامل معها
+// كرابط hash عادي؛ هذا يمنع بقاء الصفحة القديمة ظاهرة عند تعطل hashchange.
+document.addEventListener('click', event => {
+    const link = event.target && event.target.closest ? event.target.closest('a[data-route]') : null;
+    if (!link || !link.dataset.route || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateTo(link.dataset.route);
+}, true);
+
+// الشاشة الرئيسية المناسبة حسب الصفحات المسموحة فعلياً.
+function homeRouteForUser(user) {
+    const preferred = isPromoterAccount(user) ? ['attendance','salary','reports'] : ['reports','dashboard','attendance','salary','expenses','history','movement','monthly-plan','ads'];
+    return preferred.find(r => userCanAccessAppPage(user, r)) || (Array.isArray(user?.allowedPages) ? user.allowedPages.find(r => userCanAccessAppPage(user, r)) : null) || 'reports';
+}
 function navigateHome() {
-    navigateTo(isPromoterAccount(getStoredUser()) ? 'attendance' : 'reports');
+    const user = getStoredUser();
+    navigateTo(user ? homeRouteForUser(user) : 'login');
 }
 
 function hideAppSplash() {
+    // لا تعتبر الواجهة جاهزة إلا بعد أن يختار الراوتر شاشة فعلية.
+    document.documentElement.classList.add('hamwi-app-ready');
+    if (window.__hamwiBootFallbackTimer) {
+        clearTimeout(window.__hamwiBootFallbackTimer);
+        window.__hamwiBootFallbackTimer = null;
+    }
     const splash = document.getElementById('app-splash');
     if (splash) splash.style.display = 'none';
 }
 
+const viewActivationPromises = Object.create(null);
 function runActivator(route) {
     const fn = viewActivators[route];
     if (!fn) return;
-    if (viewMounted[route]) {
-        // إعادة فتح الشاشة: إشعار للشاشة لتعيد التحميل من الكاش/الخادم دون إعادة تثبيت.
-        window.dispatchEvent(new CustomEvent('spaViewRevisited', { detail: { route } }));
-        return;
-    }
-    viewMounted[route] = true;
-    Promise.resolve().then(() => fn());
+    // امنع تشغيل تهيئة الشاشة أو spaViewRevisited عدة مرات بالتوازي، خصوصاً
+    // صفحة الصلاحيات التي تقرأ الموظفين من Apps Script عند كل زيارة.
+    if (viewActivationPromises[route]) return viewActivationPromises[route];
+    const mounted = !!viewMounted[route];
+    const task = Promise.resolve().then(() => {
+        if (mounted) {
+            window.dispatchEvent(new CustomEvent('spaViewRevisited', { detail: { route } }));
+            return;
+        }
+        viewMounted[route] = true;
+        return fn();
+    }).catch(error => {
+        console.error('Page activation failed:', route, error);
+        const viewId = SPA_ROUTES[route];
+        const view = viewId && document.getElementById(viewId);
+        const status = view && view.querySelector('[data-page-load-error]');
+        if (status) status.textContent = error?.message || 'تعذر تحميل الصفحة. حاول تحديثها.';
+    }).finally(() => { delete viewActivationPromises[route]; });
+    viewActivationPromises[route] = task;
+    return task;
 }
 
 let shellControlsBound = false;
@@ -1382,6 +1512,7 @@ function bindShellUserControls() {
             const sessionToken = getAppToken();
             if (sessionToken) apiPost('logout', { token: sessionToken }).catch(() => {});
             clearAppToken();
+            clearCsrfToken();
             localStorage.removeItem('currentUser');
             sessionStorage.removeItem('currentUser');
             localStorage.removeItem('loginTimestamp');
@@ -1406,21 +1537,35 @@ function bindShellUserControls() {
             activateRoute();
         });
     }
-    // V42/V50: التحليلات للمشرف والمدير والمدقق فقط.
-    const role = String(user.role || '').trim().toLowerCase();
-    // V69: التحليلات للمدير (manager) والإداري (admin) فقط — مخفية تماماً عن بقية الأدوار.
-    const showDashboard = role === 'admin' || role === 'manager';
-    document.querySelectorAll('.nav-link-dashboard').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = showDashboard ? '' : 'none'; });
-    // المروج يرى الدوام والسلف المالية، بينما تبقى الشاشات التشغيلية الأخرى مخفية.
-    const isPromoter = isPromoterAccount(user);
-    document.querySelectorAll('.nav-link-reports, .nav-link-expenses, .nav-link-history, .nav-link-movement, .nav-link-complaints').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = isPromoter ? 'none' : ''; });
-    // V68: إدارة المستخدمين للإداري (admin) فقط — تُشغَّل بعد القاعدة أعلاه حتى لا يُعاد إظهارها لغير الإداري.
-    document.querySelectorAll('.nav-link-users').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = role === 'admin' ? '' : 'none'; });
-    // مراكز الإعلانات والتقارير التنفيذية متاحة للإدارة والمدير فقط.
-    const canUseMarketing = role === 'admin' || role === 'manager';
-    document.querySelectorAll('.nav-link-exec-report, .nav-link-report-center').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = canUseMarketing ? '' : 'none'; });
-    document.querySelectorAll('.nav-link-ads').forEach(el => { const it = el.closest('.nav-item'); if (it) it.style.display = user ? '' : 'none'; });
+    // إظهار وإخفاء روابط التنقل حسب قائمة الصفحات المعتمدة للموظف.
+    const role = normalizedUserRole(user);
+    document.querySelectorAll('.navbar-nav .nav-link[data-route]').forEach(link => {
+        const route = String(link.dataset.route || '');
+        const item = link.closest('.nav-item');
+        const allowed = route === 'page-permissions' || route === 'users'
+            ? role === 'admin'
+            : userCanAccessAppPage(user, route);
+        if (item) {
+            item.style.display = allowed ? '' : 'none';
+            item.toggleAttribute('aria-hidden', !allowed);
+        } else {
+            link.style.display = allowed ? '' : 'none';
+            link.toggleAttribute('aria-hidden', !allowed);
+        }
+    });
     shellControlsBound = true;
+}
+
+let routePermissionGatePromise = null;
+let lastActivatedRouteKey = '';
+function replaceRouteHash(route) {
+    // احتفظ بمعاملات المسار (مثل reportId وedit) طالما بقي المسار نفسه.
+    if (routeFromHash() === route) return;
+    const nextHash = '#/' + route;
+    try {
+        const nextUrl = location.pathname + location.search + nextHash;
+        history.replaceState(history.state, '', nextUrl);
+    } catch (e) { location.hash = nextHash; }
 }
 
 function activateRoute() {
@@ -1428,28 +1573,43 @@ function activateRoute() {
     const user = getStoredUser();
     const prevRoute = currentRoute;
 
-    // حراسة الصلاحيات: بلا جلسة → شاشة الدخول، جلسة على الدخول → الرئيسية.
-    // المروج مسموح له بالدوام والسلف المالية فقط.
-    if (!user && route !== 'login') route = 'login';
-    else if (user && route === 'login') { navigateHome(); return; }
-    else if (user && isPromoterAccount(user) && route !== 'attendance' && route !== 'salary') { navigateTo('attendance'); return; }
-    // V68: شاشة إدارة المستخدمين للإداري (admin) فقط.
-    else if (user && String(user.role || '').trim().toLowerCase() !== 'admin' && route === 'users') { navigateHome(); return; }
-    // التحليلات والتقارير التنفيذية والإعلانات للإدارة والمدير فقط.
-    else if (user && (route === 'dashboard' || route === 'exec-report' || route === 'ads' || route === 'report-center')) {
-        const role = String(user.role || '').trim().toLowerCase();
-        if (role !== 'admin' && role !== 'manager') { navigateHome(); return; }
+    // طلب تحديث صلاحيات واحد فقط مهما تكررت hashchange/visibility أثناء التحميل.
+    if (user && route !== 'login' && (!Array.isArray(user.allowedPages) || Date.now() - Number(user.pagePermissionsFetchedAt || 0) >= 60000)) {
+        if (!routePermissionGatePromise) {
+            routePermissionGatePromise = ensurePagePermissionsFresh(user).finally(() => {
+                routePermissionGatePromise = null;
+                activateRoute();
+            });
+        }
+        return;
     }
+
+    // طبّع المسار قبل الرسم: لا نعرض شاشة الدخول مؤقتاً للمستخدم صاحب الجلسة،
+    // ولا نترك رابطاً محجوباً في العنوان بعد نقله إلى صفحته الرئيسية.
+    if (!user && route !== 'login') route = 'login';
+    else if (user && route === 'login') route = homeRouteForUser(user);
+    else if (user && !userCanAccessAppPage(user, route)) route = homeRouteForUser(user);
+    replaceRouteHash(route);
+    const routeKey = String(location.hash || '#/' + route);
+    if (route === currentRoute && routeKey === lastActivatedRouteKey) return;
+    lastActivatedRouteKey = routeKey;
 
     currentRoute = route;
     const isLogin = route === 'login';
     hideAppSplash();
     document.body.classList.toggle('login-body', isLogin);
+    document.documentElement.classList.toggle('has-stored-session', !!user && !isLogin);
 
     const loginView = document.getElementById('view-login');
     const appShell = document.getElementById('app-shell');
-    if (loginView) loginView.classList.toggle('d-none', !isLogin);
-    if (appShell) appShell.classList.toggle('d-none', isLogin);
+    if (loginView) {
+        loginView.classList.toggle('d-none', !isLogin);
+        loginView.hidden = !isLogin;
+    }
+    if (appShell) {
+        appShell.classList.toggle('d-none', isLogin);
+        appShell.hidden = isLogin;
+    }
 
     Object.keys(SPA_ROUTES).forEach(r => {
         const sec = document.getElementById(SPA_ROUTES[r]);
@@ -1469,6 +1629,7 @@ function activateRoute() {
     if (prevRoute && prevRoute !== route) markEntryFeedRead();
 
     bindShellUserControls();
+    if (typeof window.refreshNotificationBadge === 'function') window.refreshNotificationBadge();
 
     // أوامر التنقل بين الشاشات: فتح تقرير في السجل بعد الحفظ.
     // (معرّف التعديل لا يمر من هنا: يمرّ عبر window.__spaPendingEditId مباشرة،
@@ -1841,11 +2002,8 @@ async function fetchDataSyncStatus() {
 }
 
 function isAdminUser() {
-    try {
-        const raw = localStorage.getItem('currentUser') || sessionStorage.getItem('currentUser') || 'null';
-        const u = JSON.parse(raw);
-        return String(u && u.role || '').trim().toLowerCase() === 'admin';
-    } catch (e) { return false; }
+    const u = getStoredUser();
+    return normalizedUserRole(u) === 'admin';
 }
 
 /**
@@ -1949,7 +2107,7 @@ function escapeHtmlGlobal(value) {
     }[char]));
 }
 
-function reportsToCSV(reports) {
+function reportsToCSV(reports, options = {}) {
     if (!Array.isArray(reports) || !reports.length) return 'لا توجد بيانات';
     const escapeCsv = (v) => {
         const s = String(v ?? '');
@@ -1957,11 +2115,22 @@ function reportsToCSV(reports) {
         const neutralized = /^[=+\-@\t\r\n]/.test(s) ? "'" + s : s;
         return `"${neutralized.replace(/"/g, '""')}"`;
     };
-    const headers = ['رقم التقرير','التاريخ','الحملة','الحدث','المحافظة','المنطقة','المحل','المشرف','المنسق','تبعية الجرد','عدد الأيام','الوقت من','الوقت إلى','هاتف','المبيعات','الكمية','عدد المبيعات','المصاريف','عدد المصاريف','ملاحظات','أنشئ بواسطة','تاريخ الإنشاء'];
+    const currencyCode = String(options.currencyCode || '').trim().toUpperCase();
+    const currencySymbol = String(options.currencySymbol || '').trim();
+    const headers = ['رقم التقرير','التاريخ','الحملة','الحدث','المحافظة','المنطقة','المحل','المشرف','المنسق','تبعية الجرد','عدد الأيام','الوقت من','الوقت إلى','هاتف',currencyCode ? `المبيعات (${currencyCode})` : 'المبيعات','الكمية','عدد أسطر المبيعات','المصاريف','عدد المصاريف','ملاحظات','أنشئ بواسطة','تاريخ الإنشاء'];
     const lines = [headers.join(',')];
     reports.forEach(r => {
         let salesTotal = 0, salesQty = 0, salesCount = 0;
         (r.sales || []).forEach(s => {
+            if (currencyCode) {
+                const rawCurrency = String(s.currency || '').trim().toUpperCase();
+                if (!rawCurrency || rawCurrency === 'UNVERIFIED') return;
+                const aliases = { '$':'USD', 'US$':'USD', 'دولار':'USD', 'دولار أمريكي':'USD', 'دولار امريكي':'USD', 'ل.ل':'LBP', 'ليرة لبنانية':'LBP', 'ل.س':'SYP', 'ليرة سورية':'SYP' };
+                const normalized = aliases[rawCurrency] || aliases[String(s.currency || '').trim()] || rawCurrency;
+                if (normalized !== currencyCode) return;
+                const method = String(s.paymentMethod || 'cash').trim().toLowerCase();
+                if (method && !['cash','كاش','نقدي','نقداً','نقدا'].includes(method)) return;
+            }
             salesTotal += (Number(s.price) || 0) * (Number(s.quantity) || 0);
             salesQty += Number(s.quantity) || 0;
             salesCount++;

@@ -15,6 +15,7 @@ async function handleLoginPage() {
         try {
             const loginResult = await apiPost('doLogin', { username, password, remember: rememberMe });
             if (loginResult.status !== 'success') throw new Error('Invalid credentials');
+            if (typeof authExpiryHandled !== 'undefined') authExpiryHandled = false;
 
             // V67: حفظ جلسة الدخول — تُرفق تلقائياً بكل طلب لاحق.
             if (typeof storeAppToken === 'function') storeAppToken(loginResult.token);

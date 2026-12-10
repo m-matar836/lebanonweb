@@ -23,3 +23,17 @@
 - Google Slides and PPTX use the same generated presentation to keep content and visuals consistent.
 - PowerPoint generation is routed through the same server-side Adaptive Slides engine; the old browser-only PPTX renderer is no longer used by the export button.
 - Validation: `npm test` (18 tests), JavaScript syntax checks, and duplicate HTML ID check.
+
+
+## V114 — صلاحيات الصفحات لكل موظف
+
+أضيفت صفحة إدارية مستقلة لإدارة وصول الموظفين إلى صفحات التطبيق. راجع `PAGE-PERMISSIONS-ADMIN-AR.md` للتفاصيل والنشر.
+
+
+## v115 — Admin page permissions and refresh stability
+- `UserPagePermissions` is created automatically at first Admin login and when opening the permissions page.
+- Admin navigation uses normalized server role values and is explicitly revealed for admin accounts.
+- Expired permission refreshes no longer restore stale local user records after logout.
+- SPA route refresh is single-flight and preserves deep-link query parameters.
+- Login/app shell visibility no longer depends exclusively on Bootstrap CSS loading.
+See `RELEASE-NOTES-v115-AR.md` and `ADMIN-PERMISSIONS-SETUP-AR.md`.

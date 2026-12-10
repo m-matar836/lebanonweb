@@ -506,6 +506,7 @@ function doGet(e) {
     if (action === "getDataVersion") return createJsonResponse(getDataVersion());
     // V67: كل أفعال GET تتطلب جلسة موثّقة؛ الهوية والدور من ملف Employees على الخادم.
     const emp = authenticateRequest_(e.parameter.token);
+    assertPagePermissionForAction_('GET', action, emp);
     let response;
     switch (action) {
       case "getInitialData": response = getInitialData(e.parameter.forceRefresh === "1"); break;
@@ -531,6 +532,9 @@ function doGet(e) {
       case "getUsers": response = getUsersAdmin(emp); break;
       // V70.1: accepts the action name actually sent by page-users.js.
       case "getUsersAdmin": response = getUsersAdmin(emp); break;
+      case "getMyPagePermissions": response = getMyPagePermissions_(emp); break;
+      case "getUserPagePermissionsAdmin": response = getUserPagePermissionsAdmin_(emp); break;
+      case "getNotifications": response = getNotifications_(emp, e.parameter.limit); break;
       // مصاريف دمشق وريفها (ورقة لكل يوم).
       case "getExpensesOptions": response = getExpensesOptions(); break;
       case "getExpensesByDate": response = getExpensesByDate(e.parameter.date, emp); break;
@@ -560,6 +564,7 @@ function doPost(e) {
       const raw = request.payload || {};
       // V67: هوية ودور موثّقان من ملف Employees — نستبدل أي قيم يرسلها العميل.
       const emp = authenticateRequest_(raw.token);
+      assertPagePermissionForAction_('POST', action, emp);
       // CSRF protection: verify the request originates from our app
       const csrfToken = raw.csrfToken;
       const validCsrf = getSessionCsrf_(raw.token);
@@ -690,6 +695,19 @@ function doPost(e) {
           break;
 
         // V68: إدارة المستخدمين والصلاحيات — للإداري (admin) فقط.
+        case "saveUserPagePermissions":
+          response = saveUserPagePermissions_(payload, emp);
+          break;
+        case "resetUserPagePermissions":
+          response = resetUserPagePermissions_(payload, emp);
+          break;
+        case "markNotificationRead":
+          response = markNotificationRead_(payload, emp);
+          break;
+        case "markAllNotificationsRead":
+          response = markAllNotificationsRead_(emp);
+          break;
+
         case "saveUser":
           // «المنصب الوظيفي» (jobPosition) و«المدير المباشر» (manager) حقلان من نموذج
           // إدارة المستخدمين — نستعيدهما من الطلب الخام لأن doPost يفرض قيمهما
@@ -755,6 +773,10 @@ function doPost(e) {
             status: "error",
             message: "Invalid POST Action: " + action
           };
+      }
+      if (response && response.status === 'success') {
+        try { createNotificationsAfterAction_(action, payload, emp, response); }
+        catch (notificationError) { console.warn('Notification dispatch skipped:', notificationError); }
       }
     }
 
@@ -1215,12 +1237,25 @@ function doLogin(payload) {
     finalizeSession_(session, rawId || rawUsername, csrfToken);
     // V74: استجابة الدخول صغيرة عمداً. لا نرسل getInitialData (قد تكون مئات الكيلوبايت)
     // داخل طلب المصادقة؛ الشاشة الهدف تقرأ كاش المتصفح أو تجلب البيانات مباشرة بعد الدخول.
+    const loginEmployee = getEmployeeByIdOrUsername_(rawId || rawUsername) || {
+      id: rawId || rawUsername, username: rawUsername,
+      systemRole: String(row[4] || '').trim().toLowerCase(),
+      jobPosition: String(row[5] || '').trim(), name: rawName || rawUsername
+    };
+    if (String(loginEmployee.systemRole || '').trim().toLowerCase() === 'admin') {
+      try { ensurePagePermissionSheet_(); }
+      catch (permissionSheetError) { console.warn('Unable to initialize UserPagePermissions:', permissionSheetError); }
+    }
+    const pagePermissionConfig = readUserPagePermissionConfig_(loginEmployee, true);
     return {status:"success", token: session.token, csrfToken: csrfToken, expiresAt: session.expiresAt, user:{
       id: rawId || rawUsername,
       username: rawUsername,
       role: String(row[4] || '').trim().toLowerCase(),
       jobPosition: String(row[5] || '').trim(),
-      name: rawName || rawUsername
+      name: rawName || rawUsername,
+      allowedPages: pagePermissionConfig.allowedPages,
+      pagePermissionsExplicit: pagePermissionConfig.explicit,
+      pagePermissionsFetchedAt: Date.now()
     }};
   }
   incrementLoginAttempts_(inputUsernameLower);
@@ -2424,80 +2459,81 @@ function getReportById(id, requester) {
 // V42: بيانات لوحة التحليلات (dashboard.html) — إحصائيات مجمّعة سريعة
 // ===============================================================
 function getDashboardData(userId, userRole) {
-  // نعيد تقارير النطاق المسموح به فقط (نفس منطق getReports لكن بدون تفاصيل المبيعات الكاملة).
+  // لوحة التحليلات تتبع عملة ReportSettings فقط، ولا تخلط السجلات التاريخية
+  // غير الموثقة أو العملات المختلفة داخل مخطط مالي واحد.
   const role = String(userRole || '').trim().toLowerCase();
   const uid = String(userId || '').trim();
-  const all = getReports(uid, role, '', 'all'); // خاضع للصلاحيات admin/manager/user
-  if (!Array.isArray(all)) return { status:'success', kpis:{}, daily:{}, campaigns:[], governorates:[], employees:[] };
+  const all = getReports(uid, role, '', 'all');
+  const reportingCurrency = String(getReportSettingsCurrency_() || 'USD').trim();
+  const reportingCurrencyCode = normalizeCurrencyCode_(reportingCurrency);
+  const cashMethods = ['cash','كاش','نقدي','نقداً','نقدا'];
+  const saleCounts = sale => {
+    const rawCurrency = String(sale && sale.currency || '').trim();
+    if (!rawCurrency || rawCurrency.toUpperCase() === 'UNVERIFIED') return false;
+    const saleCurrency = normalizeCurrencyCode_(rawCurrency);
+    const payment = String(sale && sale.paymentMethod || 'cash').trim().toLowerCase();
+    return saleCurrency === reportingCurrencyCode && cashMethods.indexOf(payment) >= 0;
+  };
+  const saleTotal = sales => (Array.isArray(sales) ? sales : []).reduce((sum, sale) => {
+    if (!saleCounts(sale)) return sum;
+    return sum + (Number(sale.price) || 0) * (Number(sale.quantity) || 0);
+  }, 0);
+  const saleQty = sales => (Array.isArray(sales) ? sales : []).reduce((sum, sale) => sum + (saleCounts(sale) ? (Number(sale.quantity) || 0) : 0), 0);
+  if (!Array.isArray(all)) return { status:'success', currency:reportingCurrency, currencyCode:reportingCurrencyCode, kpis:{}, daily:[], campaigns:[], governorates:[], employees:[] };
 
-  // ---- KPIs ----
-  let totalSales = 0, totalQty = 0;
+  let totalSales = 0, totalQty = 0, unverifiedSalesLines = 0, otherCurrencySalesLines = 0;
   const employeesSet = new Set();
   all.forEach(r => {
     (r.sales || []).forEach(s => {
-      totalSales += (Number(s.price) || 0) * (Number(s.quantity) || 0);
-      totalQty += Number(s.quantity) || 0;
+      if (saleCounts(s)) {
+        totalSales += (Number(s.price) || 0) * (Number(s.quantity) || 0);
+        totalQty += Number(s.quantity) || 0;
+      } else if (!String(s.currency || '').trim() || String(s.currency).trim().toUpperCase() === 'UNVERIFIED') {
+        unverifiedSalesLines++;
+      } else if (normalizeCurrencyCode_(s.currency) !== reportingCurrencyCode) {
+        otherCurrencySalesLines++;
+      }
     });
     if (r.createdByName) employeesSet.add(String(r.createdByName));
   });
 
-  // ---- Daily sales (آخر 30 يوم) ----
   const dailyMap = {};
   const today = new Date();
   for (let i = 29; i >= 0; i--) {
     const d = new Date(today); d.setDate(d.getDate() - i);
-    const key = Utilities.formatDate(d, aSheet.getSpreadsheetTimeZone() || Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    const key = Utilities.formatDate(d, 'Asia/Beirut', 'yyyy-MM-dd');
     dailyMap[key] = 0;
   }
   all.forEach(r => {
     if (!r.date) return;
-    const key = String(r.date).slice(0, 10);
-    if (!(key in dailyMap)) return;
-    let sum = 0;
-    (r.sales || []).forEach(s => sum += (Number(s.price) || 0) * (Number(s.quantity) || 0));
-    dailyMap[key] += sum;
+    const key = String(r.date).slice(0,10);
+    if (key in dailyMap) dailyMap[key] += saleTotal(r.sales);
   });
 
-  // ---- Campaign totals ----
   const campMap = {};
   all.forEach(r => {
     const c = String(r.campaign || 'غير محدد');
-    if (!campMap[c]) campMap[c] = 0;
-    (r.sales || []).forEach(s => campMap[c] += (Number(s.price) || 0) * (Number(s.quantity) || 0));
+    campMap[c] = (campMap[c] || 0) + saleTotal(r.sales);
   });
-
-  // ---- Governorate totals ----
   const govMap = {};
   all.forEach(r => {
     const g = String(r.governorate || 'غير محدد');
-    if (!govMap[g]) govMap[g] = 0;
-    (r.sales || []).forEach(s => govMap[g] += (Number(s.price) || 0) * (Number(s.quantity) || 0));
+    govMap[g] = (govMap[g] || 0) + saleTotal(r.sales);
   });
-
-  // ---- Employee performance ----
   const empMap = {};
   all.forEach(r => {
     const name = String(r.createdByName || 'غير معروف');
-    if (!empMap[name]) empMap[name] = { name, reports: 0, sales: 0 };
+    if (!empMap[name]) empMap[name] = { name, reports:0, sales:0 };
     empMap[name].reports++;
-    (r.sales || []).forEach(s => empMap[name].sales += (Number(s.price) || 0) * (Number(s.quantity) || 0));
+    empMap[name].sales += saleTotal(r.sales);
   });
-  const employees = Object.values(empMap).sort((a,b) => b.sales - a.sales).slice(0, 15);
-
-  const zip = (obj, max = 100) => Object.entries(obj).sort((a,b) => b[1]-a[1]).slice(0, max).map(([label, value]) => ({ label, value }));
-
+  const employees = Object.values(empMap).sort((a,b) => b.sales-a.sales).slice(0,15);
+  const zip = (obj,max=100) => Object.entries(obj).sort((a,b)=>b[1]-a[1]).slice(0,max).map(([label,value])=>({label,value}));
   return {
-    status: 'success',
-    kpis: {
-      totalReports: all.length,
-      totalSales: Math.round(totalSales * 100) / 100,
-      totalQuantity: totalQty,
-      activeEmployees: employeesSet.size
-    },
-    daily: Object.keys(dailyMap).map(k => ({ date: k, value: dailyMap[k] })),
-    campaigns: zip(campMap),
-    governorates: zip(govMap, 10),
-    employees
+    status:'success', currency:reportingCurrency, currencyCode:reportingCurrencyCode,
+    kpis:{ totalReports:all.length, totalSales:Math.round(totalSales*100)/100, totalQuantity:totalQty, activeEmployees:employeesSet.size, unverifiedSalesLines, otherCurrencySalesLines },
+    daily:Object.keys(dailyMap).map(k=>({date:k,value:dailyMap[k]})),
+    campaigns:zip(campMap), governorates:zip(govMap,10), employees
   };
 }
 
@@ -3391,6 +3427,492 @@ function invalidateInitialDataCache_() {
   clearInitialDataCache_();
 }
 
+// =====================================================================
+// صلاحيات الصفحات لكل موظف — V114
+// - لا تُغيّر أدوار Employees أو صلاحياتها الوظيفية؛ تضيف طبقة وصول للصفحات.
+// - عدم وجود سجل للموظف يعني استمرار سلوك الدور القديم دون تغيير.
+// - admin دائماً يملك جميع الصفحات، ولا يمكن حجب صفحة الإدارة عنه.
+// =====================================================================
+const USER_PAGE_PERMISSION_SHEET_ = 'UserPagePermissions';
+const USER_PAGE_PERMISSION_HEADERS_ = ['userId','username','allowedPagesJson','updatedAt','updatedBy'];
+const APP_PERMISSION_ROUTES_ = [
+  'reports','expenses','history','movement','attendance','dashboard','salary',
+  'complaints','complaints-opinion','complaints-bean','complaints-site',
+  'monthly-plan','exec-report','ads','report-center','notifications'
+];
+const APP_PERMISSION_LABELS_ = {
+  'reports':'إدخال التقارير', 'expenses':'المصاريف', 'history':'سجل التعديلات',
+  'movement':'سحب / مرتجع مواد', 'attendance':'الدوام', 'dashboard':'التحليلات',
+  'salary':'السلف المالية', 'complaints':'الشكاوى والملاحظات',
+  'complaints-opinion':'تبديل رأي', 'complaints-bean':'ملاحظات البن',
+  'complaints-site':'ملاحظات السيتي', 'monthly-plan':'الخطة الشهرية',
+  'exec-report':'التقارير التنفيذية', 'ads':'الإعلانات', 'report-center':'مركز التقارير التحليلية', 'notifications':'الإشعارات'
+};
+const PAGE_PERMISSION_CACHE_PREFIX_ = 'user_page_perm_v1_';
+
+function pagePermissionSheet_(createIfMissing) {
+  let sh = aSheet.getSheetByName(USER_PAGE_PERMISSION_SHEET_);
+  if (!sh && createIfMissing) sh = aSheet.insertSheet(USER_PAGE_PERMISSION_SHEET_);
+  if (!sh) return null;
+  if (sh.getLastRow() === 0 || (sh.getLastRow() === 1 && sh.getLastColumn() === 1 && !String(sh.getRange(1,1).getDisplayValue() || '').trim())) {
+    sh.clear();
+    sh.getRange(1,1,1,USER_PAGE_PERMISSION_HEADERS_.length).setValues([USER_PAGE_PERMISSION_HEADERS_]);
+    sh.setFrozenRows(1);
+    return sh;
+  }
+  const lastCol = Math.max(1, sh.getLastColumn());
+  const headers = sh.getRange(1,1,1,lastCol).getDisplayValues()[0].map(v => String(v || '').trim());
+  USER_PAGE_PERMISSION_HEADERS_.forEach(h => {
+    if (headers.indexOf(h) === -1) {
+      const col = sh.getLastColumn() + 1;
+      sh.getRange(1,col).setValue(h);
+      headers.push(h);
+    }
+  });
+  return sh;
+}
+
+// إنشاء ورقة الصلاحيات مرة واحدة وبشكل آمن عند دخول أول إداري أو فتح الصفحة.
+function ensurePagePermissionSheet_() {
+  const existing = aSheet.getSheetByName(USER_PAGE_PERMISSION_SHEET_);
+  if (existing) return pagePermissionSheet_(true);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    return pagePermissionSheet_(true);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function pagePermissionHeaderMap_(sh) {
+  const headers = sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(v => String(v || '').trim());
+  const map = {};
+  headers.forEach((h,i) => { if (h) map[h] = i; });
+  return map;
+}
+
+function pagePermissionCacheKey_(userId) {
+  const raw = String(userId || '').trim().toLowerCase();
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return PAGE_PERMISSION_CACHE_PREFIX_ + digest.slice(0,12).map(b => ('0' + ((b + 256) % 256).toString(16)).slice(-2)).join('');
+}
+
+function defaultPagesForEmployee_(emp) {
+  const role = String(emp && (emp.systemRole || emp.role) || '').trim().toLowerCase();
+  const job = String(emp && (emp.jobPosition || '') || '').trim();
+  if (role === 'admin') return APP_PERMISSION_ROUTES_.slice();
+  if (role === 'manager') return APP_PERMISSION_ROUTES_.slice();
+  if (role === 'auditor') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan'];
+  if (role === 'user' && job === 'مروج') return ['attendance','salary'];
+  if (role === 'user') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan'];
+  return ['reports'];
+}
+
+function assignablePagesForEmployee_(emp) {
+  const role = String(emp && (emp.systemRole || emp.role) || '').trim().toLowerCase();
+  if (role === 'admin') return [];
+  if (role === 'manager') return APP_PERMISSION_ROUTES_.slice();
+  // صلاحيات المدير والإعلانات التنفيذية تبقى محكومة بالدور الأصلي كما في النظام.
+  return APP_PERMISSION_ROUTES_.filter(route => ['dashboard','exec-report','ads','report-center'].indexOf(route) === -1);
+}
+
+function normalizeAssignedPages_(pages, emp) {
+  const allowed = new Set(assignablePagesForEmployee_(emp));
+  const input = Array.isArray(pages) ? pages : [];
+  const seen = new Set();
+  return input.map(v => String(v || '').trim()).filter(v => {
+    if (!allowed.has(v) || seen.has(v)) return false;
+    seen.add(v); return true;
+  });
+}
+
+function readUserPagePermissionConfig_(emp, bypassCache) {
+  const userId = String(emp && (emp.id || emp.username) || '').trim();
+  const role = String(emp && (emp.systemRole || emp.role) || '').trim().toLowerCase();
+  if (role === 'admin') return { allowedPages: APP_PERMISSION_ROUTES_.slice(), explicit: false, updatedAt: '' };
+  const key = pagePermissionCacheKey_(userId);
+  if (!bypassCache) {
+    try {
+      const cached = cache.get(key);
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+  }
+  let record = null;
+  const sh = pagePermissionSheet_(false);
+  if (sh && sh.getLastRow() > 1) {
+    const hm = pagePermissionHeaderMap_(sh);
+    const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+    const idCol = hm.userId, usernameCol = hm.username;
+    for (let i=0; i<values.length; i++) {
+      const row = values[i];
+      const idMatch = idCol != null && String(row[idCol] || '').trim() === userId;
+      const usernameMatch = usernameCol != null && String(row[usernameCol] || '').trim().toLowerCase() === String(emp.username || '').trim().toLowerCase();
+      if (idMatch || usernameMatch) {
+        let parsed = [];
+        try { parsed = JSON.parse(String(row[hm.allowedPagesJson] || '[]')); } catch (e) { parsed = []; }
+        const normalized = normalizeAssignedPages_(parsed, emp);
+        record = normalized.length
+          ? { allowedPages: normalized, explicit: true, updatedAt: hm.updatedAt == null ? '' : String(row[hm.updatedAt] || '') }
+          : null;
+        break;
+      }
+    }
+  }
+  const result = record || { allowedPages: defaultPagesForEmployee_(emp), explicit: false, updatedAt: '' };
+  try { cache.put(key, JSON.stringify(result), 60); } catch (e) {}
+  return result;
+}
+
+function getMyPagePermissions_(emp) {
+  const config = readUserPagePermissionConfig_(emp, false);
+  return { status:'success', allowedPages:config.allowedPages, explicit:config.explicit, fetchedAt:Date.now(), role:String(emp.systemRole || '').toLowerCase(), jobPosition:String(emp.jobPosition || ''), username:String(emp.username || ''), id:String(emp.id || '') };
+}
+
+function requireAdminForPagePermissions_(emp) {
+  if (String(emp && emp.systemRole || '').trim().toLowerCase() !== 'admin') throw new Error('إدارة صلاحيات الصفحات متاحة للإداري (admin) فقط.');
+}
+
+function getUserPagePermissionsAdmin_(emp) {
+  requireAdminForPagePermissions_(emp);
+  const sh = ensurePagePermissionSheet_();
+  const usersResult = getUsersAdmin(emp);
+  const records = Object.create(null);
+  if (sh && sh.getLastRow() > 1) {
+    const hm = pagePermissionHeaderMap_(sh);
+    const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+    values.forEach(row => {
+      const id = hm.userId == null ? '' : String(row[hm.userId] || '').trim();
+      const username = hm.username == null ? '' : String(row[hm.username] || '').trim().toLowerCase();
+      let pages = [];
+      try { pages = JSON.parse(String(row[hm.allowedPagesJson] || '[]')); } catch (e) {}
+      if (id) records[id] = pages;
+      if (username) records['u:' + username] = pages;
+    });
+  }
+  const users = (usersResult.users || []).map(u => {
+    const raw = Object.prototype.hasOwnProperty.call(records,u.id) ? records[u.id] : records['u:' + String(u.username || '').toLowerCase()];
+    const explicit = raw !== undefined;
+    const employee = { id:u.id, username:u.username, systemRole:u.systemRole, jobPosition:u.jobPosition };
+    const allowedPages = explicit ? normalizeAssignedPages_(raw, employee) : defaultPagesForEmployee_(employee);
+    return Object.assign({}, u, {
+      allowedPages,
+      explicit,
+      availablePages: assignablePagesForEmployee_(employee),
+      isAdmin: u.systemRole === 'admin'
+    });
+  });
+  return { status:'success', users, pageLabels:APP_PERMISSION_LABELS_, permissionSheetName:USER_PAGE_PERMISSION_SHEET_ };
+}
+
+function saveUserPagePermissions_(payload, emp) {
+  requireAdminForPagePermissions_(emp);
+  payload = payload || {};
+  const targetId = String(payload.targetUserId || '').trim();
+  if (!targetId) throw new Error('اختر الموظف أولاً.');
+  const target = getEmployeeByIdOrUsername_(targetId);
+  if (!target) throw new Error('الموظف المحدد غير موجود.');
+  if (String(target.systemRole).toLowerCase() === 'admin') throw new Error('الحساب الإداري يملك جميع الصفحات ولا يمكن تقييده.');
+  const allowedPages = normalizeAssignedPages_(payload.allowedPages, target);
+  if (!allowedPages.length) throw new Error('يجب السماح بصفحة واحدة على الأقل.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = pagePermissionSheet_(true);
+    const hm = pagePermissionHeaderMap_(sh);
+    const last = sh.getLastRow();
+    let rowNum = -1;
+    if (last > 1) {
+      const values = sh.getRange(2,1,last-1,sh.getLastColumn()).getValues();
+      for (let i=0;i<values.length;i++) {
+        const idMatch = hm.userId != null && String(values[i][hm.userId] || '').trim() === String(target.id || target.username);
+        const userMatch = hm.username != null && String(values[i][hm.username] || '').trim().toLowerCase() === String(target.username || '').toLowerCase();
+        if (idMatch || userMatch) { rowNum = i + 2; break; }
+      }
+    }
+    if (rowNum < 0) rowNum = sh.getLastRow() + 1;
+    const row = new Array(sh.getLastColumn()).fill('');
+    row[hm.userId] = String(target.id || target.username);
+    row[hm.username] = String(target.username || '');
+    row[hm.allowedPagesJson] = JSON.stringify(allowedPages);
+    row[hm.updatedAt] = new Date();
+    row[hm.updatedBy] = String(emp.username || emp.name || 'admin');
+    sh.getRange(rowNum,1,1,row.length).setValues([row]);
+    try { cache.remove(pagePermissionCacheKey_(target.id || target.username)); } catch (e) {}
+    return { status:'success', message:'تم حفظ صلاحيات الموظف «' + (target.name || target.username) + '».', allowedPages };
+  } finally { lock.releaseLock(); }
+}
+
+function resetUserPagePermissions_(payload, emp) {
+  requireAdminForPagePermissions_(emp);
+  payload = payload || {};
+  const target = getEmployeeByIdOrUsername_(String(payload.targetUserId || '').trim());
+  if (!target) throw new Error('الموظف المحدد غير موجود.');
+  if (String(target.systemRole).toLowerCase() === 'admin') throw new Error('الإداري يملك جميع الصفحات افتراضياً.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = pagePermissionSheet_(false);
+    if (sh && sh.getLastRow() > 1) {
+      const hm = pagePermissionHeaderMap_(sh);
+      const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+      for (let i=values.length-1;i>=0;i--) {
+        const idMatch = hm.userId != null && String(values[i][hm.userId] || '').trim() === String(target.id || target.username);
+        const userMatch = hm.username != null && String(values[i][hm.username] || '').trim().toLowerCase() === String(target.username || '').toLowerCase();
+        if (idMatch || userMatch) sh.deleteRow(i+2);
+      }
+    }
+    try { cache.remove(pagePermissionCacheKey_(target.id || target.username)); } catch (e) {}
+    return { status:'success', message:'تمت إعادة الموظف إلى الصلاحيات الافتراضية حسب دوره.' };
+  } finally { lock.releaseLock(); }
+}
+
+// =====================================================================
+// إشعارات داخلية قابلة للقراءة/التعليم كمقروء — Notifications
+// تُكتب بعد نجاح العملية الأساسية فقط؛ فشل الإشعار لا يلغي حفظ التقرير.
+// =====================================================================
+const APP_NOTIFICATIONS_SHEET_ = 'Notifications';
+const APP_NOTIFICATION_HEADERS_ = ['notificationId','recipientId','recipientUsername','type','title','message','route','entityId','createdAt','readAt','isRead','createdById','createdByName'];
+
+function ensureNotificationsSheet_() {
+  let sh = aSheet.getSheetByName(APP_NOTIFICATIONS_SHEET_);
+  if (!sh) sh = aSheet.insertSheet(APP_NOTIFICATIONS_SHEET_);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1,1,1,APP_NOTIFICATION_HEADERS_.length).setValues([APP_NOTIFICATION_HEADERS_]);
+    sh.setFrozenRows(1);
+    return sh;
+  }
+  const lastCol = Math.max(1, sh.getLastColumn());
+  const headers = sh.getRange(1,1,1,lastCol).getDisplayValues()[0].map(v => String(v || '').trim());
+  APP_NOTIFICATION_HEADERS_.forEach(h => {
+    if (headers.indexOf(h) < 0) {
+      const col = sh.getLastColumn() + 1;
+      sh.getRange(1,col).setValue(h);
+      headers.push(h);
+    }
+  });
+  return sh;
+}
+
+function notificationHeaderMap_(sh) {
+  const headers = sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(v => String(v || '').trim());
+  const map = {};
+  headers.forEach((h,i) => { if (h) map[h] = i; });
+  return map;
+}
+
+function notificationEmployeeRecipients_(actor) {
+  const rows = getEmployeeAuthRows_();
+  const result = [];
+  const seen = new Set();
+  const actorId = String(actor && actor.id || '').trim();
+  const managerRef = String(actor && actor.mgr || '').trim().toLowerCase();
+  rows.forEach(row => {
+    const emp = {
+      id: String(row[0] || row[2] || '').trim(),
+      name: String(row[1] || row[2] || '').trim(),
+      username: String(row[2] || '').trim(),
+      systemRole: String(row[4] || '').trim().toLowerCase()
+    };
+    if (!emp.id || emp.id === actorId) return;
+    const isAdmin = emp.systemRole === 'admin';
+    const isManager = managerRef && (emp.name.toLowerCase() === managerRef || emp.username.toLowerCase() === managerRef || emp.id.toLowerCase() === managerRef);
+    if (!isAdmin && !isManager) return;
+    const key = emp.id.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(emp);
+  });
+  return result;
+}
+
+function appendNotifications_(recipients, item, actor) {
+  if (!Array.isArray(recipients) || !recipients.length) return 0;
+  const sh = ensureNotificationsSheet_();
+  const hm = notificationHeaderMap_(sh);
+  const now = new Date();
+  const rows = recipients.map(recipient => {
+    const values = {
+      notificationId: 'NTF-' + Utilities.getUuid(),
+      recipientId: String(recipient.id || ''),
+      recipientUsername: String(recipient.username || ''),
+      type: String(item.type || 'info'),
+      title: String(item.title || 'إشعار جديد'),
+      message: String(item.message || ''),
+      route: String(item.route || 'notifications'),
+      entityId: String(item.entityId || ''),
+      createdAt: now,
+      readAt: '',
+      isRead: false,
+      createdById: String(actor && actor.id || ''),
+      createdByName: String(actor && actor.name || '')
+    };
+    const row = new Array(sh.getLastColumn()).fill('');
+    Object.keys(values).forEach(k => { if (hm[k] !== undefined) row[hm[k]] = values[k]; });
+    return row;
+  });
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return 0;
+  try {
+    sh.getRange(sh.getLastRow()+1,1,rows.length,rows[0].length).setValues(rows);
+    return rows.length;
+  } finally { lock.releaseLock(); }
+}
+
+function createNotificationsAfterAction_(action, payload, emp, response) {
+  const specs = {
+    submitReport: { type:'report', title:'تقرير ميداني جديد', route:'history', message:'تم تسجيل تقرير ميداني جديد.' },
+    submitAttendance: { type:'attendance', title:'تسجيل دوام جديد', route:'attendance', message:'تم تسجيل حركة دوام جديدة.' },
+    submitExpenses: { type:'expense', title:'مصروف جديد', route:'expenses', message:'تم إرسال سجل مصاريف جديد للمراجعة.' },
+    saveAd: { type:'advertising', title:'طلب تنفيذ إعلان جديد', route:'ads', message:'تم إنشاء طلب تنفيذ إعلان جديد.' },
+    saveSalaryAdvance: { type:'salary', title:'طلب سلفة مالية جديد', route:'salary', message:'تم إرسال طلب سلفة مالية جديد.' }
+  };
+  if (action === 'saveUserPagePermissions' || action === 'resetUserPagePermissions') {
+    const target = getEmployeeByIdOrUsername_(String(payload.targetUserId || '').trim());
+    if (target) {
+      appendNotifications_([target], {
+        type:'permissions', title:'تم تحديث صلاحيات حسابك', route:'notifications',
+        message: action === 'resetUserPagePermissions' ? 'أعاد مدير النظام صلاحيات حسابك إلى الإعدادات الافتراضية.' : 'قام مدير النظام بتحديث الصفحات المسموح لك الوصول إليها.'
+      }, emp);
+    }
+    return;
+  }
+  const spec = specs[action];
+  if (!spec) return;
+  const recipients = notificationEmployeeRecipients_(emp);
+  if (!recipients.length) return;
+  const details = [];
+  if (payload.date || payload.requestDate) details.push('التاريخ: ' + String(payload.date || payload.requestDate));
+  if (payload.market || payload.centerName) details.push('الموقع: ' + String(payload.market || payload.centerName));
+  if (payload.campaign) details.push('الحملة: ' + String(payload.campaign));
+  const entityId = String(response.id || response.reportId || response.adId || response.advanceId || response.id || '');
+  appendNotifications_(recipients, Object.assign({}, spec, {
+    entityId: entityId,
+    message: spec.message + (details.length ? ' ' + details.join(' — ') : '')
+  }), emp);
+}
+
+function getNotifications_(emp, limit) {
+  const sh = ensureNotificationsSheet_();
+  if (sh.getLastRow() < 2) return { status:'success', notifications:[], unreadCount:0, permissionSheetName:APP_NOTIFICATIONS_SHEET_ };
+  const hm = notificationHeaderMap_(sh);
+  const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+  const empId = String(emp && emp.id || '').trim();
+  const username = String(emp && emp.username || '').trim().toLowerCase();
+  const all = [];
+  values.forEach(row => {
+    const recipientId = String(row[hm.recipientId] || '').trim();
+    const recipientUsername = String(row[hm.recipientUsername] || '').trim().toLowerCase();
+    if (!(recipientId && recipientId === empId) && !(username && recipientUsername === username)) return;
+    all.push({
+      id: String(row[hm.notificationId] || ''),
+      type: String(row[hm.type] || 'info'),
+      title: String(row[hm.title] || 'إشعار'),
+      message: String(row[hm.message] || ''),
+      route: String(row[hm.route] || 'notifications'),
+      entityId: String(row[hm.entityId] || ''),
+      senderName: hm.createdByName !== undefined ? String(row[hm.createdByName] || '') : '',
+      senderId: hm.createdById !== undefined ? String(row[hm.createdById] || '') : '',
+      createdAt: row[hm.createdAt] instanceof Date ? row[hm.createdAt].toISOString() : String(row[hm.createdAt] || ''),
+      readAt: row[hm.readAt] instanceof Date ? row[hm.readAt].toISOString() : String(row[hm.readAt] || ''),
+      isRead: String(row[hm.isRead] || '').toLowerCase() === 'true' || row[hm.isRead] === true
+    });
+  });
+  all.sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const unreadCount = all.filter(x => !x.isRead).length;
+  const max = Math.max(1, Math.min(200, Number(limit) || 100));
+  return { status:'success', notifications:all.slice(0,max), unreadCount, permissionSheetName:APP_NOTIFICATIONS_SHEET_ };
+}
+
+function markNotificationRead_(payload, emp) {
+  const id = String(payload && payload.id || '').trim();
+  if (!id) throw new Error('معرّف الإشعار غير صالح.');
+  const sh = ensureNotificationsSheet_();
+  if (sh.getLastRow() < 2) throw new Error('الإشعار غير موجود.');
+  const hm = notificationHeaderMap_(sh);
+  const rows = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+  const empId = String(emp && emp.id || '').trim();
+  const username = String(emp && emp.username || '').trim().toLowerCase();
+  for (let i=0;i<rows.length;i++) {
+    const row = rows[i];
+    if (String(row[hm.notificationId] || '') !== id) continue;
+    const owned = String(row[hm.recipientId] || '') === empId || String(row[hm.recipientUsername] || '').toLowerCase() === username;
+    if (!owned) throw new Error('لا تملك صلاحية تعديل هذا الإشعار.');
+    sh.getRange(i+2,hm.isRead+1).setValue(true);
+    sh.getRange(i+2,hm.readAt+1).setValue(new Date());
+    return { status:'success', id:id };
+  }
+  throw new Error('الإشعار غير موجود.');
+}
+
+function markAllNotificationsRead_(emp) {
+  const sh = ensureNotificationsSheet_();
+  if (sh.getLastRow() < 2) return { status:'success', updated:0 };
+  const hm = notificationHeaderMap_(sh);
+  const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+  const empId = String(emp && emp.id || '').trim();
+  const username = String(emp && emp.username || '').trim().toLowerCase();
+  const now = new Date();
+  let updated = 0;
+  values.forEach((row,i) => {
+    const owned = String(row[hm.recipientId] || '') === empId || String(row[hm.recipientUsername] || '').toLowerCase() === username;
+    const read = row[hm.isRead] === true || String(row[hm.isRead] || '').toLowerCase() === 'true';
+    if (owned && !read) {
+      sh.getRange(i+2,hm.isRead+1).setValue(true);
+      sh.getRange(i+2,hm.readAt+1).setValue(now);
+      updated++;
+    }
+  });
+  return { status:'success', updated:updated };
+}
+
+function pageRoutesForAction_(method, action) {
+  const maps = {
+    GET: {
+      getMonthlyPlan:['monthly-plan'], getReports:['reports','history'], getReportsPage:['reports','history'],
+      getPaymentMethods:['reports','salary','expenses'], getUserProductPrices:['reports'], getTeamOptions:['salary','reports','expenses','attendance','movement','monthly-plan'],
+      getReportById:['reports','history'], findProductByBarcode:['reports'], getCompetitorProducts:['reports'],
+      getUserFestivalMovements:['movement'], getAttendance:['attendance'], getStatusOptions:['attendance'],
+      getDashboardData:['dashboard'], getExecutiveReportData:['exec-report'], getMarketingReportData:['report-center'],
+      getAdsCenterData:['ads'], getPromoterGoals:['dashboard'], getUsers:['users'], getUsersAdmin:['users'],
+      getUserPagePermissionsAdmin:['page-permissions'], getNotifications:['notifications'], getExpensesOptions:['expenses'], getExpensesByDate:['expenses'],
+      getExpensesList:['expenses'], getSalaryAdvances:['salary']
+    },
+    POST: {
+      submitReport:['reports'], saveMonthlyPlan:['monthly-plan'], saveUserProductPrice:['reports'],
+      addLocation:['reports'], updateProductPrice:['reports'], addFestivalMovement:['movement'],
+      closeOutUserTallyToSales:['movement'], submitAttendance:['attendance'], approveAttendance:['attendance'],
+      approveAllAttendance:['attendance'], editAttendance:['attendance'], archiveOldAttendance:['attendance'],
+      approveReport:['history'], approveAllReports:['history'], deleteReport:['history'], archiveOldReports:['history'],
+      approveMovement:['movement'], approveAllMovements:['movement'], editFestivalMovement:['movement'],
+      savePromoterGoals:['dashboard'], submitExpenses:['expenses'], saveExpensesMeta:['expenses'],
+      deleteExpensesSheet:['expenses'], approveExpenses:['expenses'], rejectExpenses:['expenses'],
+      saveAdsCampaign:['ads'], saveAd:['ads'], archiveAdsRecord:['ads'],
+      generateExecutiveGoogleSlides:['exec-report','report-center'], generateMarketingPptx:['report-center'],
+      saveSalaryAdvance:['salary'], updateSalaryAdvance:['salary'], approveSalaryAdvance:['salary'], rejectSalaryAdvance:['salary'],
+      saveUser:['users'], deleteUser:['users'], saveUserPagePermissions:['page-permissions'], resetUserPagePermissions:['page-permissions'],
+      markNotificationRead:['notifications'], markAllNotificationsRead:['notifications']
+    }
+  };
+  return (maps[String(method || '').toUpperCase()] || {})[String(action || '')] || null;
+}
+
+function assertPagePermissionForAction_(method, action, emp) {
+  const routes = pageRoutesForAction_(method, action);
+  if (!routes) return true;
+  const role = String(emp && emp.systemRole || '').trim().toLowerCase();
+  // حساب admin يتجاوز قائمة الصفحات دائماً، بما فيها شاشتا المستخدمين والصلاحيات.
+  if (role === 'admin') return true;
+  if (routes.indexOf('users') !== -1 || routes.indexOf('page-permissions') !== -1) {
+    throw new Error('هذه الصفحة متاحة للإداري فقط.');
+  }
+  const config = readUserPagePermissionConfig_(emp, false);
+  if (!routes.some(route => config.allowedPages.indexOf(route) !== -1)) {
+    throw new Error('ليس لديك صلاحية الوصول إلى هذه الصفحة. راجع مدير النظام لتعديل صلاحياتك.');
+  }
+  return true;
+}
+
 function getUsersAdmin(requester) {
   requester = requester || {};
   if (String(requester.systemRole || '').trim().toLowerCase() !== 'admin') {
@@ -3402,7 +3924,7 @@ function getUsersAdmin(requester) {
   return {
     status: 'success',
     users: data.map(row => ({
-      id: String(row[0] ?? '').trim(),
+      id: String(row[0] ?? '').trim() || String(row[2] ?? '').trim(),
       name: String(row[1] ?? '').trim(),
       username: String(row[2] ?? '').trim(),
       systemRole: String(row[4] ?? '').trim().toLowerCase(),
@@ -3485,8 +4007,27 @@ function saveUser(payload) {
   sheet.getRange(rowNum, 2, 1, 2).setValues([[name, username]]);
   sheet.getRange(rowNum, 5, 1, 3).setValues([[systemRole, jobPosition, mgr]]);
   if (newHash) sheet.getRange(rowNum, 4).setValue('pwd$' + newHash.salt + '$' + newHash.hash);
+  // أي تغيير في الدور أو المنصب يعيد تقييم الصلاحيات الافتراضية فوراً.
+  try { cache.remove(pagePermissionCacheKey_(String(targetRow[0] || targetRow[2] || username))); } catch (e) {}
   invalidateInitialDataCache_();
   return { status: 'success', message: 'تم تحديث الحساب «' + name + '» بنجاح.' };
+}
+
+function removeUserPagePermissionRecord_(userId, username) {
+  const sh = pagePermissionSheet_(false);
+  const id = String(userId || username || '').trim();
+  const user = String(username || '').trim().toLowerCase();
+  if (sh && sh.getLastRow() > 1) {
+    const hm = pagePermissionHeaderMap_(sh);
+    const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+    for (let i=values.length-1;i>=0;i--) {
+      const idMatch = hm.userId != null && String(values[i][hm.userId] || '').trim() === id;
+      const usernameMatch = hm.username != null && String(values[i][hm.username] || '').trim().toLowerCase() === user;
+      if (idMatch || usernameMatch) sh.deleteRow(i+2);
+    }
+  }
+  try { cache.remove(pagePermissionCacheKey_(id)); } catch (e) {}
+  if (user && user !== id.toLowerCase()) { try { cache.remove(pagePermissionCacheKey_(user)); } catch (e) {} }
 }
 
 function deleteUser(payload) {
@@ -3506,7 +4047,9 @@ function deleteUser(payload) {
   if (actorUsername !== '' && norm(rows[targetIndex][2]) === actorUsername) throw new Error('لا يمكنك حذف حسابك بنفسك');
   const countAdmins = rows.filter(r => norm(r[4]) === 'admin').length;
   if (norm(rows[targetIndex][4]) === 'admin' && countAdmins <= 1) throw new Error('لا يمكن حذف آخر حساب إداري');
+  const deletedEmployee = rows[targetIndex];
   aSheet.getSheetByName('Employees').deleteRow(targetIndex + 2);
+  removeUserPagePermissionRecord_(String(deletedEmployee[0] || ''), String(deletedEmployee[2] || ''));
   invalidateInitialDataCache_();
   return { status: 'success', message: 'تم حذف الحساب.' };
 }
@@ -5452,8 +5995,17 @@ function saveAd_(payload,emp) {
   if(!centerName||!adType) throw new Error('اسم المركز ونوع الإعلان مطلوبان.');
   const requestDate=marketingDateKey_(payload.requestDate||payload.adDate);
   if(!requestDate) throw new Error('تاريخ الطلب مطلوب.');
-  const campaignId=String(payload.campaignId||'').trim();
+  let campaignId=String(payload.campaignId||'').trim();
+  const campaignName=String(payload.campaignName||'').trim();
+  const campaignObjective=String(payload.campaignObjective||payload.objective||'').trim();
+  const campaignBudgetRaw=payload.campaignBudgetUSD;
+  const campaignBudget=Number(campaignBudgetRaw);
   let selectedCampaign=null;
+  if(!campaignId){
+    if(!campaignName) throw new Error('اسم الحملة الإعلانية مطلوب.');
+    if(!campaignObjective) throw new Error('هدف الحملة مطلوب.');
+    if(campaignBudgetRaw===undefined || campaignBudgetRaw===null || String(campaignBudgetRaw).trim()==='' || !Number.isFinite(campaignBudget) || campaignBudget<0) throw new Error('ميزانية الحملة بالدولار مطلوبة ويجب أن تكون صفرًا أو أكبر.');
+  }
   if(campaignId){
     const campaignSheet=aSheet.getSheetByName(HAMWI_AD_CAMPAIGNS_SHEET_);
     const campaignRows=marketingReadObjects_(campaignSheet);
@@ -5539,9 +6091,40 @@ function saveAd_(payload,emp) {
     createdAt:now,
     updatedAt:now
   };
-  const row=headers.map(h=>values[h]===undefined?'':values[h]);
   const lock=LockService.getScriptLock();if(!lock.tryLock(10000))throw new Error('الخادم مشغول، أعد المحاولة.');
-  try{sheet.appendRow(row);SpreadsheetApp.flush();bumpDataVersion_('reports');return {status:'success',adId:id,imageUrl:values.imageUrl,imageUrls:imageUrls};}finally{lock.releaseLock();}
+  try{
+    if(!campaignId){
+      const campaignSheet=marketingEnsureHeaders_(HAMWI_AD_CAMPAIGNS_SHEET_,HAMWI_AD_CAMPAIGN_HEADERS_);
+      const campaignInfo=marketingHeaderMap_(campaignSheet);
+      const campaignRows=marketingReadObjects_(campaignSheet);
+      const nameKey=campaignName.toLocaleLowerCase();
+      const existing=campaignRows.find(c=>String(c.name||'').trim().toLocaleLowerCase()===nameKey && String(c.createdById||'')===String(emp.id||'') && String(c.status||'active')!=='archived');
+      if(existing){
+        const oldObjective=String(existing.objective||'').trim();
+        const oldBudget=Number(existing.budgetUSD)||0;
+        if(oldObjective!==campaignObjective || Math.abs(oldBudget-campaignBudget)>0.009){
+          throw new Error('يوجد حملة بنفس الاسم ولكن بهدف أو ميزانية مختلفة. استخدم اسمًا مختلفًا أو صحّح بيانات الحملة.');
+        }
+        campaignId=String(existing.campaignId||'');
+      } else {
+        campaignId='CMP-'+Utilities.getUuid();
+        const campaignNow=new Date().toISOString();
+        const campaignValues={
+          campaignId:campaignId,name:campaignName,objective:campaignObjective,
+          product:String(payload.projectDesc||''),channel:String(payload.adType||payload.placement||''),
+          budgetUSD:campaignBudget,startDate:requestDate,endDate:'',notes:'تم إنشاء الحملة تلقائيًا من طلب تنفيذ إعلان.',
+          status:'active',createdById:String(emp.id),createdByName:String(emp.name||''),createdAt:campaignNow,updatedAt:campaignNow
+        };
+        campaignSheet.appendRow(campaignInfo.headers.map(h=>campaignValues[h]===undefined?'':campaignValues[h]));
+      }
+    }
+    values.campaignId=campaignId;
+    const row=headers.map(h=>values[h]===undefined?'':values[h]);
+    sheet.appendRow(row);
+    SpreadsheetApp.flush();
+    bumpDataVersion_('reports');
+    return {status:'success',adId:id,campaignId:campaignId,imageUrl:values.imageUrl,imageUrls:imageUrls};
+  }finally{lock.releaseLock();}
 }
 
 function archiveAdsRecord_(payload,emp) {

@@ -5,7 +5,6 @@
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const val = (id) => String($id(id)?.value || '').trim();
     const num = (id) => Math.max(0, Number(val(id)) || 0);
-    const optionalMetric = (id) => val(id) === '' ? '' : Math.max(0, Math.floor(Number(val(id)) || 0));
     const todayIso = () => new Date().toISOString().slice(0, 10);
     const msg = (id, text, error = false) => {
         const el = $id(id);
@@ -14,6 +13,8 @@
         el.className = 'small mt-2 ' + (error ? 'text-danger' : 'text-success');
     };
 
+    let adsLoadPromise = null;
+    let adsLastLoadedAt = 0;
     let current = {
         ads: [],
         campaigns: [],
@@ -74,17 +75,6 @@
         updateRegions();
     }
 
-    function populateCampaignDropdown() {
-        const el = $id('adsCampaignId');
-        if (!el) return;
-        const previous = el.value;
-        const campaigns = Array.isArray(current.campaigns) ? current.campaigns : [];
-        el.innerHTML = '<option value="">بدون ربط بحملة</option>' + campaigns.map(c =>
-            `<option value="${esc(c.campaignId)}">${esc(c.name || 'حملة بدون اسم')}</option>`
-        ).join('');
-        if (previous && campaigns.some(c => String(c.campaignId) === previous)) el.value = previous;
-    }
-
     function populateDynamicDropdowns() {
         // 1) البلد من ReportSettings (مقفل disabled)
         const countryEl = $id('adsCountry');
@@ -112,10 +102,7 @@
             payOtherWrap.style.display = paySel.value === 'أخرى' ? '' : 'none';
         }
 
-        // 4) الحملات المسجلة، وربط الإعلان بالحملة عند الإمكان
-        populateCampaignDropdown();
-
-        // 5) العملة فقط دولار أمريكي
+        // 4) العملة فقط دولار أمريكي
         const currEl = $id('adsCurrency');
         if (currEl) {
             currEl.innerHTML = '<option value="دولار أمريكي" selected>دولار أمريكي</option>';
@@ -136,11 +123,14 @@
         if (calc > 0) totalEl.value = calc.toFixed(2);
     }
 
-    async function loadAdsCenter() {
+    async function loadAdsCenter(force = false) {
+        if (adsLoadPromise) return adsLoadPromise;
+        if (!force && adsLastLoadedAt && Date.now() - adsLastLoadedAt < 30000) { renderAdsCenter(); return; }
         const body = $id('adsTableBody');
         if (body) body.innerHTML = '<tr><td colspan="13" class="text-center text-muted">جاري تحميل البيانات...</td></tr>';
+        adsLoadPromise = (async () => {
         try {
-            const res = await apiGet('getAdsCenterData', { _refresh: 1 });
+            const res = await apiGet('getAdsCenterData', force ? { _refresh: 1 } : {});
             if (res?.status !== 'success') throw new Error(res?.message || 'تعذر تحميل طلبات الإعلانات');
             current = {
                 ads: Array.isArray(res.ads) ? res.ads : [],
@@ -151,9 +141,12 @@
             };
             populateDynamicDropdowns();
             renderAdsCenter();
+            adsLastLoadedAt = Date.now();
         } catch (e) {
             if (body) body.innerHTML = '<tr><td colspan="13" class="text-center text-danger">' + esc(e.message) + '</td></tr>';
-        }
+        } finally { adsLoadPromise = null; }
+        })();
+        return adsLoadPromise;
     }
 
     function renderAdsCenter() {
@@ -218,34 +211,6 @@
     }
 
     async function bindForms() {
-        const campaignForm = $id('adsCampaignForm');
-        if (campaignForm && campaignForm.dataset.bound !== '1') {
-            campaignForm.dataset.bound = '1';
-            campaignForm.addEventListener('submit', async e => {
-                e.preventDefault();
-                const btn = campaignForm.querySelector('[type=submit]');
-                if (btn) btn.disabled = true;
-                msg('adsCampaignStatus', 'جاري حفظ الحملة...');
-                try {
-                    const result = await apiPost('saveAdsCampaign', {
-                        name: val('adsCampaignName'), objective: val('adsCampaignObjective'),
-                        product: val('adsCampaignProduct'), channel: val('adsCampaignChannel'),
-                        budgetUSD: num('adsCampaignBudget'), startDate: val('adsCampaignStart'),
-                        endDate: val('adsCampaignEnd'), notes: ''
-                    });
-                    if (result?.status !== 'success') throw new Error(result?.message || 'تعذر حفظ الحملة.');
-                    campaignForm.reset();
-                    await loadAdsCenter();
-                    if ($id('adsCampaignId') && result.campaignId) $id('adsCampaignId').value = result.campaignId;
-                    msg('adsCampaignStatus', 'تم حفظ الحملة وربطها بالقائمة بنجاح.');
-                } catch (err) {
-                    msg('adsCampaignStatus', err.message || 'حدث خطأ أثناء حفظ الحملة.', true);
-                } finally {
-                    if (btn) btn.disabled = false;
-                }
-            });
-        }
-
         const dateEl = $id('adsRequestDate');
         if (dateEl && !dateEl.value) dateEl.value = todayIso();
 
@@ -297,6 +262,9 @@
                 if (btn) btn.disabled = true;
                 msg('adsRecordStatus', 'جاري حفظ طلب تنفيذ الإعلان...');
                 try {
+                    if (!val('adsCampaignName')) throw new Error('اسم الحملة الإعلانية مطلوب.');
+                    if (!val('adsCampaignObjective')) throw new Error('هدف الحملة مطلوب.');
+                    if (val('adsCampaignBudget') === '' || !Number.isFinite(Number(val('adsCampaignBudget'))) || Number(val('adsCampaignBudget')) < 0) throw new Error('يرجى إدخال ميزانية الحملة بالدولار، ويمكن أن تكون صفرًا.');
                     const imageDataUrls = await readImageFiles($id('adsRecordImage')?.files);
                     const payMethod = val('adsPaymentMethod');
                     const finalPayment = payMethod === 'أخرى' ? (val('adsPaymentOther') || 'أخرى') : payMethod;
@@ -304,9 +272,9 @@
                     const payload = {
                         formCode: 'COM-TM-AD-F0201',
                         requestDate: val('adsRequestDate'),
-                        campaignId: val('adsCampaignId'),
-                        reach: optionalMetric('adsReach'), impressions: optionalMetric('adsImpressions'),
-                        engagement: optionalMetric('adsEngagement'), clicks: optionalMetric('adsClicks'),
+                        campaignName: val('adsCampaignName'),
+                        campaignObjective: val('adsCampaignObjective'),
+                        campaignBudgetUSD: num('adsCampaignBudget'),
                         country: countryVal,
                         governorate: val('adsGovernorate'),
                         region: val('adsRegion'),
@@ -345,7 +313,7 @@
                     if (payOtherWrap) payOtherWrap.style.display = 'none';
                     populateDynamicDropdowns();
                     msg('adsRecordStatus', 'تم حفظ طلب تنفيذ الإعلان بنجاح.');
-                    await loadAdsCenter();
+                    await loadAdsCenter(true);
                 } catch (err) {
                     msg('adsRecordStatus', err.message, true);
                 } finally {
@@ -357,17 +325,17 @@
         const refresh = $id('adsRefreshBtn');
         if (refresh && refresh.dataset.bound !== '1') {
             refresh.dataset.bound = '1';
-            refresh.addEventListener('click', loadAdsCenter);
+            refresh.addEventListener('click', () => loadAdsCenter(true));
         }
 
         window.addEventListener('spaViewRevisited', e => {
-            if (e.detail?.route === 'ads') loadAdsCenter();
+            if (e.detail?.route === 'ads') loadAdsCenter(false);
         });
     }
 
     async function handleAdsPage() {
         await bindForms();
-        await loadAdsCenter();
+        await loadAdsCenter(!adsLastLoadedAt);
     }
 
     if (typeof registerView === 'function') registerView('ads', handleAdsPage);

@@ -87,15 +87,18 @@ test('Google Slides generator defaults to adaptive mode and returns a defined ti
   assert.throws(() => sandbox.generateExecutiveGoogleSlides_({ role: 'admin', slideData: {} }, null), /admin و manager/);
 });
 
-test('ads UI can create campaigns, attach them to ads, and keep metrics optional', () => {
+test('campaign objective and USD budget are integrated into the ad execution request (no standalone campaign manager)', () => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const js = fs.readFileSync(path.join(root, 'page-ads.js'), 'utf8');
-  assert.match(html, /id="adsCampaignForm"/);
-  assert.match(html, /id="adsCampaignId"/);
-  assert.match(html, /id="adsReach"/);
-  assert.match(js, /apiPost\('saveAdsCampaign'/);
-  assert.match(js, /campaignId: val\('adsCampaignId'\)/);
-  assert.match(js, /optionalMetric\('adsReach'\)/);
+  assert.doesNotMatch(html, /id="adsCampaignForm"/);
+  assert.doesNotMatch(html, /id="adsCampaignId"/);
+  assert.match(html, /id="adsCampaignName"[^>]*required/);
+  assert.match(html, /id="adsCampaignObjective"[^>]*required/);
+  assert.match(html, /id="adsCampaignBudget"[^>]*required/);
+  assert.doesNotMatch(html, /id="adsReach"|مؤشرات الإعلان/);
+  assert.match(js, /campaignObjective: val\('adsCampaignObjective'\)/);
+  assert.match(js, /campaignBudgetUSD: num\('adsCampaignBudget'\)/);
+  assert.doesNotMatch(js, /optionalMetric|adsReach|adsImpressions|adsEngagement|adsClicks/);
 });
 
 test('fixed template rejects partial section selections instead of silently showing unchecked sections', () => {
