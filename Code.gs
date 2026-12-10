@@ -6370,9 +6370,46 @@ function execSlidesChunkRows_(rows, size) {
 
 function execSlidesNormalizeSections_(sections) {
   const allowed = ['summary','comparison','charts','geography','revenue','weights','mallPoints','fieldPoints','brands','competitor','expenses','insights','advertising','quality','annual'];
-  if (!Array.isArray(sections) || !sections.length) return allowed.slice();
+  // Legacy callers that do not send a section list keep the historical all-sections default.
+  // An explicit empty array is different: it means the user unchecked every section.
+  if (sections === undefined || sections === null || !Array.isArray(sections)) return allowed.slice();
   const selected = sections.map(x => String(x || '').trim()).filter(x => allowed.indexOf(x) >= 0);
-  return selected.length ? Array.from(new Set(selected)) : allowed.slice();
+  return Array.from(new Set(selected));
+}
+
+function execSlidesIsAdvertisingWarning_(value) {
+  return /إعلان|الإعلانات|إعلاني|مركز الإعلانات|الوصول|المشاهدات|التفاعل|النقرات|حملة إعلانية|حملات إعلانية|\badvertis(?:ing|ement|ements)?\b|\bad\s*(?:count|spend|records?|campaigns?|reach|impressions?|engagement|clicks)\b/i.test(String(value || ''));
+}
+function execSlidesIsCompetitorWarning_(value) {
+  return /منافس|المنافسين/i.test(String(value || ''));
+}
+function execSlidesIsExpenseWarning_(value) {
+  return /مصاريف|مصروف|المصروفات/i.test(String(value || ''));
+}
+function execSlidesIsQualityWarning_(value) {
+  return /جودة البيانات|تنبيه الجودة|مراجعة البيانات|بيانات ناقصة|غير مكتمل|سجل يتيم|سجلات غير مرتبطة|تقرير يتيم|وزن غير محدد|بدون وزن|عملة غير مؤكدة|عملة غير موثقة|سعر صفري|قيمة غير صالحة|تنبيه جودة|data quality|quality warning|missing data|incomplete data|orphan record|invalid value|unverified currency|missing weight/i.test(String(value || ''));
+}
+function execSlidesFilterTextBySections_(value, sectionSet) {
+  const raw = String(value === undefined || value === null ? '' : value);
+  if (!raw) return '';
+  return raw.split(/\n+/).map(function(line) { return String(line || '').trim(); }).filter(function(line) {
+    if (!line) return false;
+    if (!sectionSet.has('advertising') && execSlidesIsAdvertisingWarning_(line)) return false;
+    if (!sectionSet.has('competitor') && execSlidesIsCompetitorWarning_(line)) return false;
+    if (!sectionSet.has('expenses') && execSlidesIsExpenseWarning_(line)) return false;
+    if (!sectionSet.has('quality') && execSlidesIsQualityWarning_(line)) return false;
+    return true;
+  }).join('\n');
+}
+function execSlidesFilterComparisonRows_(rows, sectionSet) {
+  return (Array.isArray(rows) ? rows : []).filter(function(row) {
+    const key = String(row && row.key || '').toLowerCase();
+    const label = String(row && row.label || '');
+    if (!sectionSet.has('advertising') && (/^ad(count|spend|records|campaign|reach|impressions|engagement|clicks)/.test(key) || execSlidesIsAdvertisingWarning_(label))) return false;
+    if (!sectionSet.has('competitor') && (/competitor/i.test(key) || execSlidesIsCompetitorWarning_(label))) return false;
+    if (!sectionSet.has('expenses') && (/(expense|operatingcost)/i.test(key) || execSlidesIsExpenseWarning_(label))) return false;
+    return true;
+  });
 }
 
 function execSlidesSmartTheme_(periodType, design) {
@@ -6412,6 +6449,7 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
   const d = slideData || {};
   const theme = execSlidesSmartTheme_(periodType, design);
   const sections = execSlidesNormalizeSections_(design && design.sections);
+  if (!sections.length) throw new Error('لم يتم اختيار أي قسم. حدد قسمًا واحدًا على الأقل قبل إنشاء العرض.');
   const sectionSet = new Set(sections);
   const currency = String(d.currencySymbol || d.currency || 'USD');
   const periodLabel = String(d.periodLabel || d.periodText || 'الفترة المحددة');
@@ -6454,39 +6492,68 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
     const slide = useFirst ? firstSlide : pres.appendSlide(SlidesApp.PredefinedLayout.BLANK);
     try { slide.getBackground().setSolidFill(theme.background); } catch(e){}
     if (useFirst) {
-      addRect(slide,0,0,W,12,theme.accent,false);
-      addRect(slide,0,0,13,H,theme.primary,false);
-      addText(slide,'HAMWI  |  L.T.D.',35,22,650,22,{size:10,color:theme.accent,bold:true,align:'end'});
-      addText(slide,slideTitle,35,52,650,55,{size:27,color:theme.primary,bold:true,align:'end'});
-      addText(slide,slideSubtitle,35,110,650,34,{size:13,color:theme.muted,align:'end'});
-      addRect(slide,35,157,650,3,theme.accent,false);
+      addRect(slide,0,0,W,H,theme.background,false);
+      addRect(slide,0,0,W,7,theme.accent,false);
+      addRect(slide,0,0,12,H,theme.primary,false);
+      addText(slide,'HAMWI  /  MANAGEMENT INTELLIGENCE',34,17,640,15,{size:8,color:theme.muted,bold:true,align:'start'});
+      addRect(slide,34,48,652,1,theme.soft,false);
+      addText(slide,slideTitle,34,79,652,78,{size:28,color:theme.primary,bold:true,align:'end'});
+      addText(slide,slideSubtitle,34,168,652,42,{size:13,color:theme.ink,align:'end'});
+      addRect(slide,452,238,234,4,theme.accent,false);
+      addText(slide,periodLabel,34,264,652,24,{size:12,color:theme.muted,align:'end'});
+      addText(slide,'USD  |  '+String(d.dateFrom||'')+' — '+String(d.dateTo||''),34,305,652,20,{size:9,color:theme.primary,bold:true,align:'end'});
+      addRect(slide,34,351,652,1,theme.soft,false);
+      addText(slide,'HAMWI L.T.D.  •  تقرير تم إنشاؤه من بيانات الموقع',34,362,652,16,{size:7,color:theme.muted,align:'end'});
     } else {
       slideNo++;
-      if(theme.layout==='editorial') {
-        addRect(slide,24,54,672,2,theme.accent,false);
-        addText(slide,slideTitle,28,13,660,34,{size:18,color:theme.primary,bold:true,align:'end'});
-        if(slideSubtitle) addText(slide,slideSubtitle,28,66,660,18,{size:8,color:theme.muted,align:'end'});
-      } else if(theme.layout==='modern') {
-        addRect(slide,24,8,672,45,theme.primary,true);
-        addRect(slide,24,8,8,45,theme.accent,false);
-        addText(slide,slideTitle,42,15,640,29,{size:16,color:'#FFFFFF',bold:true,align:'end'});
-        if(slideSubtitle) addText(slide,slideSubtitle,30,63,660,18,{size:8,color:theme.muted,align:'end'});
+      // Shared content canvas: a quiet, high-contrast panel that keeps charts and tables aligned.
+      if (theme.layout === 'editorial') {
+        addRect(slide,0,0,W,H,theme.background,false);
+        addRect(slide,25,18,4,61,theme.accent,false);
+        addText(slide,'HAMWI  /  INSIGHT SERIES',42,14,270,13,{size:7,color:theme.muted,bold:true,align:'start'});
+        addText(slide,slideTitle,28,32,660,31,{size:19,color:theme.primary,bold:true,align:'end'});
+        addRect(slide,28,72,664,2,theme.accent,false);
+        if(slideSubtitle) addText(slide,slideSubtitle,28,79,660,16,{size:8,color:theme.muted,align:'end'});
+      } else if (theme.layout === 'modern') {
+        addRect(slide,0,0,W,H,theme.background,false);
+        addRect(slide,18,12,684,67,theme.primary,true);
+        addRect(slide,18,12,7,67,theme.accent,false);
+        addText(slide,'HAMWI  /  '+String(slideNo).padStart(2,'0'),39,19,105,12,{size:7,color:theme.accent,bold:true,align:'start'});
+        addText(slide,slideTitle,39,34,642,24,{size:17,color:'#FFFFFF',bold:true,align:'end'});
+        if(slideSubtitle) addText(slide,slideSubtitle,30,83,660,13,{size:8,color:theme.muted,align:'end'});
+      } else if (theme.layout === 'analytics') {
+        addRect(slide,0,0,W,H,theme.background,false);
+        addRect(slide,0,0,W,80,'#10283D',false);
+        addRect(slide,0,0,8,80,theme.accent,false);
+        addRect(slide,25,16,39,37,theme.accent,true);
+        addText(slide,String(slideNo).padStart(2,'0'),28,25,33,16,{size:10,color:'#10283D',bold:true,align:'center'});
+        addText(slide,'HAMWI  /  DATA & PERFORMANCE',80,10,605,12,{size:7,color:'#B9CAD8',bold:true,align:'start'});
+        addText(slide,slideTitle,80,27,605,27,{size:18,color:'#FFFFFF',bold:true,align:'end'});
+        if(slideSubtitle) addText(slide,slideSubtitle,80,57,605,14,{size:8,color:'#C8D6E2',align:'end'});
+        addRect(slide,24,86,672,2,theme.accent,false);
       } else {
-        addRect(slide,0,0,W,52,theme.primary,false);
-        addRect(slide,0,52,W,3,theme.accent,false);
-        addText(slide,slideTitle,26,9,665,30,{size:16,color:'#FFFFFF',bold:true,align:'end'});
-        if (slideSubtitle) addText(slide,slideSubtitle,28,64,660,20,{size:8,color:theme.muted,align:'end'});
+        addRect(slide,0,0,W,H,theme.background,false);
+        addRect(slide,0,0,W,82,theme.card,false);
+        addRect(slide,0,0,W,5,theme.accent,false);
+        addText(slide,'HAMWI  /  EXECUTIVE BRIEF',28,10,280,12,{size:7,color:theme.muted,bold:true,align:'start'});
+        addText(slide,slideTitle,28,27,660,28,{size:18,color:theme.primary,bold:true,align:'end'});
+        if (slideSubtitle) addText(slide,slideSubtitle,28,59,660,15,{size:8,color:theme.muted,align:'end'});
+        addRect(slide,24,88,672,2,theme.soft,false);
       }
-      addRect(slide,24,385,672,1,theme.soft,false);
-      addText(slide,'HAMWI  |  '+periodLabel+'  |  '+slideNo,24,388,672,13,{size:7,color:theme.muted,align:'end'});
+      // Light content frame and a slim accent marker create consistent spacing without crowding tables.
+      addRect(slide,22,101,676,270,theme.card,true);
+      addRect(slide,693,101,5,270,theme.accent,false);
+      addRect(slide,24,383,672,1,theme.soft,false);
+      addText(slide,'HAMWI  |  '+periodLabel+'  |  '+String(slideNo).padStart(2,'0'),24,386,672,13,{size:7,color:theme.muted,align:'end'});
     }
     return slide;
   }
   function addKpi(slide, x, y, w, label, value, accent) {
-    addRect(slide,x,y,w,82,theme.card,theme.layout==='modern');
+    addRect(slide,x,y,w,82,theme.card,true);
     addRect(slide,x,y,w,4,accent || theme.accent,false);
-    addText(slide,label,x+7,y+12,w-14,22,{size:9,color:theme.muted,bold:true,align:'center'});
-    addText(slide,value,x+7,y+37,w-14,34,{size:19,color:theme.primary,bold:true,align:'center'});
+    addRect(slide,x+w-13,y+13,3,53,accent || theme.accent,false);
+    addText(slide,label,x+18,y+12,w-28,20,{size:8,color:theme.muted,bold:true,align:'center'});
+    addText(slide,value,x+18,y+35,w-28,34,{size:18,color:theme.primary,bold:true,align:'center'});
   }
   function fmt(value, decimals) {
     const n = execSlidesSafeNumber_(value);
@@ -6589,7 +6656,7 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
     addText(firstSlide,periodLabel,292,278,382,28,{size:12,color:theme.muted,align:'end'});
     addText(firstSlide,'عملة التقرير: '+currency+'  |  '+String(d.dateFrom||'')+' — '+String(d.dateTo||''),292,329,382,24,{size:9,color:theme.primary,bold:true,align:'end'});
   } else if (theme.layout === 'editorial') {
-    addRect(firstSlide,0,0,W,7,theme.primary,false); addRect(firstSlide,0,0,720,14,theme.accent,false);
+    addRect(firstSlide,0,0,W,8,theme.primary,false); addRect(firstSlide,0,8,W,3,theme.accent,false);
     addText(firstSlide,'HAMWI  /  MANAGEMENT REPORT',46,42,628,22,{size:9,color:theme.muted,bold:true,align:'start'});
     addText(firstSlide,title,46,112,628,95,{size:31,color:theme.primary,bold:true,align:'end'});
     addRect(firstSlide,430,224,244,3,theme.accent,false);
@@ -6606,14 +6673,17 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
     addText(firstSlide,'USD  |  '+String(d.dateFrom||'')+' — '+String(d.dateTo||''),78,320,565,20,{size:9,color:theme.primary,bold:true,align:'end'});
   } else {
     addRect(firstSlide,0,0,W,H,theme.background,false);
-    addRect(firstSlide,0,0,W,14,theme.accent,false);
-    addRect(firstSlide,0,0,18,H,theme.primary,false);
-    addText(firstSlide,'HAMWI L.T.D.',48,60,625,26,{size:17,color:theme.accent,bold:true,align:'end'});
-    addText(firstSlide,title,48,118,625,75,{size:27,color:theme.primary,bold:true,align:'end'});
-    addText(firstSlide,subtitle,48,205,625,45,{size:14,color:theme.ink,align:'end'});
-    addText(firstSlide,periodLabel,48,270,625,28,{size:13,color:theme.muted,align:'end'});
-    addRect(firstSlide,48,328,625,3,theme.accent,false);
-    addText(firstSlide,'عملة التقرير: '+currency+'  |  '+String(d.dateFrom||'')+' — '+String(d.dateTo||''),48,344,625,24,{size:10,color:theme.primary,bold:true,align:'end'});
+    addRect(firstSlide,0,0,W,7,theme.accent,false);
+    addRect(firstSlide,W-12,0,12,H,theme.primary,false);
+    addRect(firstSlide,40,42,640,320,theme.card,true);
+    addRect(firstSlide,40,42,640,4,theme.accent,false);
+    addText(firstSlide,'HAMWI  /  MANAGEMENT INTELLIGENCE',64,67,590,16,{size:8,color:theme.muted,bold:true,align:'start'});
+    addText(firstSlide,'HAMWI L.T.D.',64,100,590,24,{size:13,color:theme.accent,bold:true,align:'end'});
+    addText(firstSlide,title,64,142,590,77,{size:27,color:theme.primary,bold:true,align:'end'});
+    addText(firstSlide,subtitle,64,229,590,39,{size:13,color:theme.ink,align:'end'});
+    addRect(firstSlide,444,288,210,3,theme.accent,false);
+    addText(firstSlide,periodLabel,64,301,590,21,{size:11,color:theme.muted,align:'end'});
+    addText(firstSlide,'عملة التقرير: '+currency+'  |  '+String(d.dateFrom||'')+' — '+String(d.dateTo||''),64,328,590,18,{size:9,color:theme.primary,bold:true,align:'end'});
   }
 
   const kpiRows = [
@@ -6628,30 +6698,37 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
     kpiRows.forEach((k,i)=>addKpi(sl,34+i*166,112,154,k[0],k[1],i===1?theme.good:theme.accent));
     addRect(sl,34,222,650,116,theme.card,theme.layout==='modern');
     addText(sl,'الخلاصة التشغيلية',48,232,620,22,{size:12,color:theme.primary,bold:true,align:'end'});
-    const summaryText = [d.summary1,d.summary2,d.summary3,d.summary4].filter(Boolean).join('\n');
+    const summaryText = [d.summary1,d.summary2,d.summary3,d.summary4].map(x=>execSlidesFilterTextBySections_(x,sectionSet)).filter(Boolean).join('\n');
     if(summaryText) addText(sl,summaryText,48,260,620,68,{size:10,color:theme.ink,align:'end'});
   }
 
-  if (sectionSet.has('comparison') && comparisonData && Array.isArray(comparisonData.rows) && comparisonData.rows.some(r=>Number(r.valueA)>0||Number(r.valueB)>0)) {
-    const sl = newSlide('مقارنة الفترتين','مقارنة مباشرة بين الفترتين اللتين اخترتهما من إعدادات التقرير');
-    addText(sl,String(comparisonData.labelA||'الفترة الأولى')+'  مقابل  '+String(comparisonData.labelB||'الفترة الثانية'),38,66,645,24,{size:11,color:theme.muted,bold:true,align:'end'});
-    const customRows=comparisonData.rows.map(r=>{
-      const pct=r.changePct===null||r.changePct===undefined?'غير متاح':((Number(r.changePct)>0?'+':'')+fmt(r.changePct,1)+'%');
-      return {label:String(r.label||'')+' · '+pct,valueA:r.valueA,valueB:r.valueB};
-    });
-    addComparisonChart(sl,customRows,comparisonData.labelA,comparisonData.labelB);
-    addText(sl,'القيم تعرض الوحدات الأصلية لكل مؤشر؛ النسبة محسوبة من الفترة الأولى إلى الثانية.',38,365,645,15,{size:7,color:theme.muted,align:'end'});
-  } else if (sectionSet.has('comparison') && marketingData && marketingData.summary && (Number(marketingData.summary.reportCount||0)+Number(marketingData.summary.adCount||0)+Number(marketingData.previous&&marketingData.previous.reportCount||0)+Number(marketingData.previous&&marketingData.previous.adCount||0)>0)) {
+  if (sectionSet.has('comparison') && comparisonData && Array.isArray(comparisonData.rows)) {
+    const availableComparisonRows = execSlidesFilterComparisonRows_(comparisonData.rows, sectionSet)
+      .filter(r=>Number(r.valueA)>0||Number(r.valueB)>0);
+    if (availableComparisonRows.length) {
+      const sl = newSlide('مقارنة الفترتين','مقارنة مباشرة بين الفترتين اللتين اخترتهما من إعدادات التقرير');
+      addText(sl,String(comparisonData.labelA||'الفترة الأولى')+'  مقابل  '+String(comparisonData.labelB||'الفترة الثانية'),38,99,645,24,{size:11,color:theme.muted,bold:true,align:'end'});
+      const customRows=availableComparisonRows.map(r=>{
+        const pct=r.changePct===null||r.changePct===undefined?'غير متاح':((Number(r.changePct)>0?'+':'')+fmt(r.changePct,1)+'%');
+        return {label:String(r.label||'')+' · '+pct,valueA:r.valueA,valueB:r.valueB};
+      });
+      addComparisonChart(sl,customRows,comparisonData.labelA,comparisonData.labelB);
+      addText(sl,'القيم تعرض الوحدات الأصلية لكل مؤشر؛ النسبة محسوبة من الفترة الأولى إلى الثانية.',38,365,645,15,{size:7,color:theme.muted,align:'end'});
+    }
+  } else if (sectionSet.has('comparison') && marketingData && marketingData.summary) {
     const cur=marketingData.summary||{}, prev=marketingData.previous||{};
     const rows=[
-      {label:'المبيعات USD',valueA:prev.salesUSD,valueB:cur.salesUSD,change:marketingData.comparisons&&marketingData.comparisons.salesUSD},
-      {label:'التقارير',valueA:prev.reportCount,valueB:cur.reportCount,change:marketingData.comparisons&&marketingData.comparisons.reportCount},
-      {label:'الإعلانات',valueA:prev.adCount,valueB:cur.adCount,change:marketingData.comparisons&&marketingData.comparisons.adCount},
-      {label:'الإنفاق USD',valueA:prev.adSpendUSD,valueB:cur.adSpendUSD,change:marketingData.comparisons&&marketingData.comparisons.adSpendUSD}
-    ].map(r=>({label:r.label+' · '+(r.change===null||r.change===undefined?'غير متاح':((Number(r.change)>0?'+':'')+fmt(r.change,1)+'%')),valueA:r.valueA,valueB:r.valueB}));
-    if(rows.some(r=>Number(r.valueA)>0||Number(r.valueB)>0)) {
+      {key:'salesUSD',label:'المبيعات USD',valueA:prev.salesUSD,valueB:cur.salesUSD,change:marketingData.comparisons&&marketingData.comparisons.salesUSD},
+      {key:'reportCount',label:'التقارير',valueA:prev.reportCount,valueB:cur.reportCount,change:marketingData.comparisons&&marketingData.comparisons.reportCount},
+      {key:'adCount',label:'الإعلانات',valueA:prev.adCount,valueB:cur.adCount,change:marketingData.comparisons&&marketingData.comparisons.adCount},
+      {key:'adSpendUSD',label:'الإنفاق الإعلاني USD',valueA:prev.adSpendUSD,valueB:cur.adSpendUSD,change:marketingData.comparisons&&marketingData.comparisons.adSpendUSD}
+    ];
+    const filteredRows=execSlidesFilterComparisonRows_(rows,sectionSet)
+      .filter(r=>Number(r.valueA)>0||Number(r.valueB)>0)
+      .map(r=>({label:r.label+' · '+(r.change===null||r.change===undefined?'غير متاح':((Number(r.change)>0?'+':'')+fmt(r.change,1)+'%')),valueA:r.valueA,valueB:r.valueB}));
+    if(filteredRows.length) {
       const sl=newSlide('مقارنة الفترة السابقة','مقارنة تلقائية مع الفترة المماثلة السابقة');
-      addComparisonChart(sl,rows,marketingData.previousDateFrom+' — '+marketingData.previousDateTo,marketingData.dateFrom+' — '+marketingData.dateTo);
+      addComparisonChart(sl,filteredRows,marketingData.previousDateFrom+' — '+marketingData.previousDateTo,marketingData.dateFrom+' — '+marketingData.dateTo);
     }
   }
 
@@ -6696,7 +6773,7 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
     if(revenueRows.some(x=>Number(x.value)>0)) chartJobs.push({title:'مقارنة الإيرادات حسب المسار',subtitle:'توزيع المبيعات النقدية بين المولات والترويج والبيع غير المباشر',rows:revenueRows.map(x=>({label:x.label,value:Number(x.value)||0})),format:v=>fmt(v,2)+' '+currency});
     if(geoRows.length) chartJobs.push({title:'النشاط حسب المحافظة',subtitle:'توزيع عدد نقاط وتقارير النشاط الجغرافي',rows:geoRows.map(x=>({label:x.label||x.name,value:Number(x.value??x.reportCount)||0})),format:v=>fmt(v)+' نقطة'});
     if(marketingData && Array.isArray(marketingData.byProduct) && marketingData.byProduct.some(x=>Number(x.salesUSD)>0)) chartJobs.push({title:'أعلى المنتجات مبيعًا',subtitle:'ترتيب المنتجات حسب قيمة المبيعات المسجلة بالدولار',rows:marketingData.byProduct.map(x=>({label:x.name,value:Number(x.salesUSD)||0})),format:v=>fmt(v,2)+' USD'});
-    if(marketingData && Array.isArray(marketingData.adsByType) && marketingData.adsByType.some(x=>Number(x.adCount)>0)) chartJobs.push({title:'الإعلانات حسب النوع',subtitle:'عدد سجلات الإعلانات الفعلية بحسب النوع',rows:marketingData.adsByType.map(x=>({label:x.name||x.type||'غير محدد',value:Number(x.adCount)||0})),format:v=>fmt(v)+' إعلان'});
+    if(sectionSet.has('advertising') && marketingData && Array.isArray(marketingData.adsByType) && marketingData.adsByType.some(x=>Number(x.adCount)>0)) chartJobs.push({title:'الإعلانات حسب النوع',subtitle:'عدد سجلات الإعلانات الفعلية بحسب النوع',rows:marketingData.adsByType.map(x=>({label:x.name||x.type||'غير محدد',value:Number(x.adCount)||0})),format:v=>fmt(v)+' إعلان'});
     chartJobs.forEach(job=>{const sl=newSlide(job.title,job.subtitle);addHorizontalChart(sl,job.rows,{format:job.format,limit:theme.layout==='analytics'?8:6,height:240,color:theme.layout==='analytics'?theme.good:theme.accent});});
   }
 
@@ -6735,7 +6812,8 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
 
   if (sectionSet.has('insights')) {
     const insights = Array.isArray(d.insights) ? d.insights : [];
-    const list = insights.map(x=>typeof x==='string'?x:(String(x.title||'')+': '+String(x.text||''))).filter(Boolean);
+    const list = insights.map(x=>typeof x==='string'?x:(String(x.title||'')+': '+String(x.text||'')))
+      .map(x=>execSlidesFilterTextBySections_(x,sectionSet)).filter(Boolean);
     const chunks=list.length?execSlidesChunkRows_(list,6):[];
     chunks.forEach((chunk,idx)=>{
       const sl=newSlide('استخلاصات الأداء'+(chunks.length>1?' — '+(idx+1)+'/'+chunks.length:''),'ملاحظات مولدة من بيانات الفترة دون افتراض أسباب غير مثبتة');
@@ -6784,17 +6862,25 @@ function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingD
   const quality = [];
   if (Array.isArray(d.qualityWarnings)) quality.push.apply(quality,d.qualityWarnings);
   if (marketingData && Array.isArray(marketingData.qualityWarnings)) quality.push.apply(quality,marketingData.qualityWarnings);
-  if (sectionSet.has('quality') && quality.length) addTablePages('جودة البيانات والتنبيهات',['ملاحظة المراجعة'],quality.map(x=>[String(x)]),[1]);
+  const visibleQuality = sectionSet.has('quality') ? quality.filter(function(item) {
+    if (!sectionSet.has('advertising') && execSlidesIsAdvertisingWarning_(item)) return false;
+    if (!sectionSet.has('competitor') && execSlidesIsCompetitorWarning_(item)) return false;
+    if (!sectionSet.has('expenses') && execSlidesIsExpenseWarning_(item)) return false;
+    return true;
+  }) : [];
+  if (sectionSet.has('quality') && visibleQuality.length) addTablePages('جودة البيانات والتنبيهات',['ملاحظة المراجعة'],visibleQuality.map(x=>[String(x)]),[1]);
 
   if (sectionSet.has('annual') && String(periodType).toLowerCase()==='yearly' && hasSummaryData) {
     const sl=newSlide('القراءة السنوية','الملخص الاستراتيجي للفترة السنوية');
-    addText(sl,String(d.yearlyNarrative||d.strategicSummary||'يعرض التقرير المحصلات السنوية المسجلة للفترة، وتُراجع جودة البيانات قبل اعتماد أي استنتاج مالي.'),42,130,635,150,{size:16,color:theme.ink,align:'end'});
+    const annualText=execSlidesFilterTextBySections_(d.yearlyNarrative||d.strategicSummary||'يعرض التقرير المحصلات السنوية المسجلة للفترة، وتُعرض المؤشرات وفق البيانات المتاحة ضمن النطاق المحدد.',sectionSet);
+    if(annualText) addText(sl,annualText,42,130,635,150,{size:16,color:theme.ink,align:'end'});
   }
 
-  const end=newSlide('شكراً لمتابعتكم','الحموي ذ.م.م | HAMWI L.T.D.');
-  addRect(end,34,130,650,130,theme.primary,false);
-  addText(end,'HAMWI',50,155,615,40,{size:30,color:theme.accent,bold:true,align:'center'});
-  addText(end,'تقرير تم إنشاؤه تلقائيًا من بيانات الموقع',50,205,615,28,{size:12,color:'#FFFFFF',align:'center'});
+  const end=newSlide('شكرًا لمتابعتكم','HAMWI L.T.D.  |  تقرير تم إنشاؤه تلقائيًا من بيانات الموقع');
+  addRect(end,34,132,650,150,theme.primary,theme.layout==='modern');
+  addRect(end,34,132,650,5,theme.accent,false);
+  addText(end,'HAMWI',54,164,610,46,{size:32,color:theme.accent,bold:true,align:'center'});
+  addText(end,'من البيانات إلى القرار',54,220,610,25,{size:13,color:'#FFFFFF',bold:true,align:'center'});
   const finalSlideCount = pres.getSlides().length;
   pres.saveAndClose();
 
@@ -6909,8 +6995,21 @@ function generateExecutiveGoogleSlides_(payload, emp) {
   const d = payload.slideData || {};
   const curSym = String(d.currencySymbol || d.currency || payload.currency || getReportSettingsCurrency_() || 'USD');
 
-  // الوضع: template = نسخ من العرض الأساس (المطلوب)، programmatic = بناء من الصفر (احتياطي)
+  // الوضع: template = نسخ من العرض الأساس، adaptive = بناء ديناميكي حسب الأقسام المختارة.
   const mode = String(payload.mode || 'adaptive').toLowerCase();
+
+  // القالب الثابت لا يستطيع حذف الشرائح حسب اختيارات المستخدم؛ ارفض الطلب الجزئي بدل إظهار أقسام ألغيت من الواجهة.
+  const requestedSections = (payload.design && Array.isArray(payload.design.sections))
+    ? payload.design.sections
+    : (Array.isArray(payload.sections) ? payload.sections : null);
+  if (mode === 'template' && requestedSections) {
+    const allowedSections = ['summary','comparison','charts','geography','revenue','weights','mallPoints','fieldPoints','brands','competitor','expenses','insights','advertising','quality','annual'];
+    const normalizedRequested = Array.from(new Set(requestedSections.map(function(x) { return String(x || '').trim(); }).filter(function(x) { return allowedSections.indexOf(x) >= 0; })));
+    if (!normalizedRequested.length) throw new Error('لم يتم اختيار أي قسم للتقرير. اختر قسمًا واحدًا على الأقل.');
+    if (normalizedRequested.length !== allowedSections.length) {
+      throw new Error('القالب الثابت لا يدعم إخفاء الأقسام. اختر المحرك الذكي Adaptive لتطبيق اختياراتك، أو حدّد جميع الأقسام لاستخدام القالب.');
+    }
+  }
 
   const templateId = String(
     payload.templateId ||
@@ -6926,7 +7025,9 @@ function generateExecutiveGoogleSlides_(payload, emp) {
 
   // المحرك الذكي هو المسار الافتراضي؛ القالب الثابت يبقى خيار توافق اختياري.
   if (mode === 'adaptive' || mode === 'smart' || mode === 'dynamic') {
-    const design = payload.design || {};
+    const design = Object.assign({}, payload.design || {});
+    if (!Array.isArray(design.sections) && Array.isArray(payload.sections)) design.sections = payload.sections;
+    // Keep an explicit empty selection empty; the slide builder validates it and never defaults it to all sections.
     const dateFrom = String(payload.dateFrom || d.dateFrom || '').trim();
     const dateTo = String(payload.dateTo || d.dateTo || '').trim();
     let marketingData = null;

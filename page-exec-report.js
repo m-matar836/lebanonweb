@@ -1075,6 +1075,9 @@ function bindExecDelegationOnce() {
                 const metrics = renderExecPreview();
                 const templateIdInput = (document.getElementById('execSlidesTemplateId')?.value || '').trim();
                 const checkedSections = Array.from(document.querySelectorAll('.exec-slide-sec-cb:checked')).map(cb => cb.value);
+                if (!checkedSections.length) {
+                    throw new Error('لم تختر أي قسم للعرض. حدد قسمًا واحدًا على الأقل، أو استخدم زر تحديد الكل.');
+                }
 
                 // ترتيب ديناميكي: المولات أولاً ثم كل المحافظات الموجودة فعلياً في البيانات
                 const defaultGovShapePairs = [
@@ -1416,6 +1419,54 @@ window.addEventListener('spaViewRevisited', function(ev) {
 });
 
 
+
+function updateExecSlideSectionSelection_() {
+  const boxes = Array.from(document.querySelectorAll('.exec-slide-sec-cb'));
+  const selected = boxes.filter(x => x.checked).length;
+  const modeSelect = document.getElementById('execSlidesMode');
+  const isTemplate = !!(modeSelect && modeSelect.value === 'template');
+  const allSelected = boxes.length > 0 && selected === boxes.length;
+  const count = document.getElementById('execSlideSectionCount');
+  if (count) count.textContent = selected + ' من ' + boxes.length + ' أقسام محددة';
+
+  // The fixed Google Slides template is intentionally all-or-nothing.
+  // Disable selection controls there so the UI never promises filtering the template.
+  boxes.forEach(box => {
+    box.disabled = isTemplate;
+    const label = box.closest('.form-check');
+    if (label) label.classList.toggle('is-disabled', isTemplate);
+  });
+  ['execSlideSectionsSelectAll', 'execSlideSectionsClearAll'].forEach(id => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = isTemplate;
+  });
+  document.querySelectorAll('.exec-layout-card').forEach(card => { card.disabled = isTemplate; });
+  ['execSlidesTheme','execSlidesDensity','execSlidesPrimaryColor','execSlidesAccentColor','execSlidesBackgroundColor','execSlidesIncludeMarketing','execSlidesIncludeCharts'].forEach(id => {
+    const control = document.getElementById(id);
+    if (control) control.disabled = isTemplate;
+  });
+
+  const hint = document.getElementById('execSlideSectionsHint');
+  if (hint) {
+    hint.textContent = isTemplate
+      ? 'وضع القالب الثابت يستخدم تصميم الشرائح وترتيبها الأصلي ولا يدعم إخفاء الأقسام أو تغيير التخطيط. ارجع إلى Adaptive للتحكم بالأقسام والألوان والرسوم، أو استخدم القالب عندما تكون جميع الأقسام محددة.'
+      : 'يمكنك إلغاء أي قسم؛ سيُحذف محتواه بالكامل من العرض، بما في ذلك العنوان والجداول والرسوم والتنبيهات والنصوص التابعة له. تُضاف صفحات جديدة تلقائيًا عند زيادة البيانات.';
+    hint.classList.toggle('text-warning', isTemplate && !allSelected);
+  }
+
+  const canGenerate = selected > 0 && (!isTemplate || allSelected);
+  const generate = document.getElementById('execGenerateSlidesBtn');
+  const generatePptx = document.getElementById('execGeneratePptxBtn');
+  [generate, generatePptx].forEach(button => {
+    if (!button) return;
+    button.dataset.sectionsReady = canGenerate ? '1' : '0';
+    button.disabled = !canGenerate;
+    button.title = !selected
+      ? 'حدد قسمًا واحدًا على الأقل لإنشاء العرض'
+      : (isTemplate && !allSelected ? 'القالب الثابت لا يدعم إخفاء الأقسام؛ اختر Adaptive أو حدّد جميع الأقسام' : '');
+  });
+}
+
 /* —— دعم سنوي + تصميمات Google Slides حسب الفترة —— */
 (function enhanceExecReportPeriods() {
   function setPeriodUI(period) {
@@ -1478,12 +1529,25 @@ window.addEventListener('spaViewRevisited', function(ev) {
     const charts=document.getElementById('execSlidesIncludeCharts');if(charts)charts.checked=true;
   });
 
+  // Section controls: all/none are explicit; an empty selection is never treated as default-all.
+  document.addEventListener('click', (ev) => {
+    const selectAll = ev.target.closest('#execSlideSectionsSelectAll');
+    const clearAll = ev.target.closest('#execSlideSectionsClearAll');
+    if (selectAll || clearAll) {
+      ev.preventDefault();
+      document.querySelectorAll('.exec-slide-sec-cb').forEach(cb => { cb.checked = !!selectAll; });
+      updateExecSlideSectionSelection_();
+    }
+  });
+
   // وضع إنشاء الشرائح يُقرأ مباشرة من إعدادات الصفحة؛ لا نفرض وضعًا آخر عبر مستمع خفي.
   document.addEventListener('change', (ev) => {
+    if (ev.target && ev.target.matches('.exec-slide-sec-cb')) updateExecSlideSectionSelection_();
     if (ev.target && ev.target.id === 'execSlidesMode') {
       const isTemplate = ev.target.value === 'template';
       const templateInput = document.getElementById('execSlidesTemplateId');
       if (templateInput) templateInput.disabled = !isTemplate;
+      updateExecSlideSectionSelection_();
     }
     if (ev.target && ev.target.id === 'execSlidesTheme') {
       const palettes = {
@@ -1511,9 +1575,11 @@ window.addEventListener('spaViewRevisited', function(ev) {
     if (e?.detail?.route === 'exec-report') {
       setPeriodUI(window.getExecSelectedPeriod());
       if(typeof initExecComparisonControls==='function') initExecComparisonControls();
+      updateExecSlideSectionSelection_();
       const modeSelect = document.getElementById('execSlidesMode');
       const templateInput = document.getElementById('execSlidesTemplateId');
       if (modeSelect && templateInput) templateInput.disabled = modeSelect.value !== 'template';
+      updateExecSlideSectionSelection_();
     }
   });
 })();

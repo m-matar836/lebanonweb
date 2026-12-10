@@ -97,3 +97,23 @@ test('ads UI can create campaigns, attach them to ads, and keep metrics optional
   assert.match(js, /campaignId: val\('adsCampaignId'\)/);
   assert.match(js, /optionalMetric\('adsReach'\)/);
 });
+
+test('fixed template rejects partial section selections instead of silently showing unchecked sections', () => {
+  const start = code.indexOf('function generateExecutiveGoogleSlides_(payload, emp) {');
+  const end = code.indexOf('\nfunction getExecutiveReportData(', start);
+  const sandbox = {
+    PropertiesService: { getScriptProperties() { return { getProperty() { return ''; }, setProperty() {} }; } },
+    getReportSettingsCurrency_() { return 'USD'; }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(code.slice(start, end), sandbox, { timeout: 5000 });
+  assert.throws(
+    () => sandbox.generateExecutiveGoogleSlides_({
+      mode: 'template',
+      sections: ['summary', 'revenue'],
+      design: { sections: ['summary', 'revenue'] },
+      slideData: { presentationTitle: 'اختبار القالب' }
+    }, { systemRole: 'admin' }),
+    /القالب الثابت لا يدعم إخفاء الأقسام/
+  );
+});

@@ -22,7 +22,9 @@
 // v90: صلاحيات مدير/موظف + planId رقمي + حذف sourceKey + استعادة بـ monthKey+coordinator.
 // v99: لا نخزّن أي API ترجع بيانات حسب هوية المستخدم داخل كاش مشترك؛ يمنع عرض
 //      سجل سلف/تقارير/دوام/مصاريف قديم أو تسريب بيانات بين الحسابات.
-const CACHE_NAME = 'festival-app-v111-adaptive-layout-charts-empty-prune-custom-compare';
+// v113: تصفية الأقسام من كل نصوص التقرير وتحسين بطاقات الشرائح؛ القالب الثابت all-or-nothing,
+//       ولا شريحة جودة عند إلغائها، مع قوالب شرائح أكثر احترافية ومؤشر تحديد الأقسام.
+const CACHE_NAME = 'festival-app-v113-section-visibility-professional-slides';
 const APP_SHELL = [
   './index.html',
   './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-salary.js','./page-exec-report.js','./page-ads.js','./page-report-center.js','./manifest.json','./icons/icon.svg',

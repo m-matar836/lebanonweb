@@ -2119,8 +2119,15 @@
                                     </div>
                                 </div>
                                 <div class="col-12">
-                                    <label class="form-label fw-bold">الأقسام التي ستظهر في العرض</label>
-                                    <div class="d-flex flex-wrap gap-3">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                        <label class="form-label fw-bold mb-0">الأقسام التي ستظهر في العرض</label>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span id="execSlideSectionCount" class="exec-section-count" aria-live="polite">15 من 15 أقسام محددة</span>
+                                            <button type="button" id="execSlideSectionsSelectAll" class="btn btn-sm btn-outline-secondary">تحديد الكل</button>
+                                            <button type="button" id="execSlideSectionsClearAll" class="btn btn-sm btn-outline-secondary">إلغاء الكل</button>
+                                        </div>
+                                    </div>
+                                    <div class="exec-section-grid">
                                         <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="summary" checked> الملخص التنفيذي</label>
                                         <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="comparison" checked> مقارنة الفترات</label>
                                         <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="charts" checked> الرسوم البيانية</label>
@@ -2137,7 +2144,7 @@
                                         <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="quality" checked> جودة البيانات</label>
                                         <label class="form-check"><input class="form-check-input exec-slide-sec-cb" type="checkbox" value="annual" checked> الملخص السنوي</label>
                                     </div>
-                                    <div class="form-text">المحرك الذكي يضيف صفحات تلقائيًا عند زيادة عدد المحافظات أو النقاط أو المنتجات، ويغيّر كثافة الصفوف وفق الإعداد المختار. في وضع القالب الثابت يمكنك تعديل تصميم Google Slides الأصلي واستخدام العلامات النصية الموضحة في دليل المحرك.</div>
+                                    <div id="execSlideSectionsHint" class="form-text">المحرك الذكي يضيف صفحات تلقائيًا عند زيادة عدد المحافظات أو النقاط أو المنتجات. يمكنك إخفاء أي قسم من هنا؛ ولن يظهر عنوانه أو جدوله أو رسمه في العرض. في وضع القالب الثابت لا يمكن إخفاء أقسام القالب، لذلك اختر Adaptive لتطبيق هذه الاختيارات.</div>
                                 </div>
                             </div>
 

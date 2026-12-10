@@ -71,6 +71,7 @@ test('normalizes only supported slide sections', () => {
   const s=makeSlidesSandbox();
   assert.deepEqual(Array.from(s.execSlidesNormalizeSections_(['summary','ads','geography','summary'])),['summary','geography']);
   assert.ok(s.execSlidesNormalizeSections_(null).includes('advertising'));
+  assert.deepEqual(Array.from(s.execSlidesNormalizeSections_([])), [], 'an explicit empty selection must remain empty');
 });
 
 test('adaptive builder expands slides automatically for growing reports', () => {
@@ -112,6 +113,59 @@ test('adaptive builder includes advertising performance and image appendix when 
   assert.match(texts,/الوصول: غير مدخل/);
 });
 
+test('unchecked advertising is removed from charts, comparisons, and quality warnings', () => {
+  const s=makeSlidesSandbox();
+  const marketingData={
+    summary:{adCount:12,adSpendUSD:200,reportCount:4,salesUSD:900},
+    previous:{adCount:8,adSpendUSD:150,reportCount:3,salesUSD:700},
+    comparisons:{adCount:50,adSpendUSD:33.3,reportCount:33.3,salesUSD:28.6},
+    adsByType:[{name:'رقمي',adCount:12}],
+    qualityWarnings:['لا توجد سجلات إعلانات خلال الفترة المحددة؛ أضف سجلات في مركز الإعلانات.','يوجد وزن غير مكتمل لمنتج.']
+  };
+  const comparison={labelA:'الفترة A',labelB:'الفترة B',rows:[
+    {key:'salesUSD',label:'المبيعات النقدية',valueA:700,valueB:900,changePct:28.6},
+    {key:'adCount',label:'عدد الإعلانات',valueA:8,valueB:12,changePct:50},
+    {key:'adSpendUSD',label:'الإنفاق الإعلاني',valueA:150,valueB:200,changePct:33.3}
+  ]};
+  const result=s.buildAdaptiveExecutiveSlides_({presentationTitle:'اختبار الأقسام',periodLabel:'شهري',kpiCash:'900 USD'},'monthly',
+    {sections:['comparison','charts','quality']},marketingData,'',comparison);
+  const text=s.presentations[0].slides.flatMap(slide=>slide.elements.map(el=>String(el.text||''))).join('\n');
+  assert.ok(result.slideCount>=4);
+  assert.match(text,/المبيعات النقدية/);
+  assert.match(text,/وزن غير مكتمل/);
+  assert.doesNotMatch(text,/الإعلانات حسب النوع/);
+  assert.doesNotMatch(text,/عدد الإعلانات/);
+  assert.doesNotMatch(text,/الإنفاق الإعلاني/);
+  assert.doesNotMatch(text,/لا توجد سجلات إعلانات/);
+  assert.doesNotMatch(text,/مركز الإعلانات/);
+});
+
+test('unchecked data quality section produces no quality slide or warning text', () => {
+  const s=makeSlidesSandbox();
+  const result=s.buildAdaptiveExecutiveSlides_({presentationTitle:'بدون جودة بيانات',periodLabel:'يومي',kpiPoints:2},'daily',
+    {sections:['summary','advertising']},
+    {summary:{adCount:1},adsByType:[{name:'رقمي',adCount:1}],qualityWarnings:['تنبيه سري لجودة البيانات']},'');
+  const text=s.presentations[0].slides.flatMap(slide=>slide.elements.map(el=>String(el.text||''))).join('\n');
+  assert.ok(result.slideCount>=3);
+  assert.doesNotMatch(text,/جودة البيانات/);
+  assert.doesNotMatch(text,/تنبيه سري/);
+});
+
+test('annual narrative does not mention data quality when the quality section is unchecked', () => {
+  const s=makeSlidesSandbox();
+  s.execSlidesNormalizeSections_ = sections => Array.isArray(sections) ? sections : ['summary','annual'];
+  const result=s.buildAdaptiveExecutiveSlides_({presentationTitle:'تقرير سنوي',periodLabel:'2026',dateFrom:'2026-01-01',dateTo:'2026-12-31',kpiPoints:2,kpiCash:'500 USD'},'yearly',
+    {sections:['summary','annual']},null,'');
+  const text=s.presentations[0].slides.flatMap(slide=>slide.elements.map(el=>String(el.text||''))).join('\n');
+  assert.ok(result.slideCount>=4);
+  assert.doesNotMatch(text,/جودة البيانات/);
+});
+
+test('builder rejects an explicit empty section selection instead of silently including every section', () => {
+  const s=makeSlidesSandbox();
+  assert.throws(()=>s.buildAdaptiveExecutiveSlides_({presentationTitle:'لا أقسام'},'daily',{sections:[]},null,''),/لم يتم اختيار أي قسم/);
+});
+
 test('fixed template token mapping replaces text without fixed shape indices', () => {
   const s=makeSlidesSandbox();
   let current='نقاط {{KPI_POINTS}} | مبيعات {{KPI_CASH}}';
@@ -128,6 +182,12 @@ test('front-end defaults to adaptive mode and exposes design controls', () => {
   assert.match(html,/id="execSlidesMode"[\s\S]*?value="adaptive" selected/);
   assert.match(html,/id="execSlidesTheme"/);
   assert.match(html,/id="execSlidesAccentColor"/);
+  assert.match(html,/id="execSlideSectionsHint"/);
+  assert.match(js,/boxes\.forEach\(box => \{\s*box\.disabled = isTemplate/);
+  assert.match(js,/القالب الثابت يستخدم تصميم الشرائح وترتيبها الأصلي ولا يدعم إخفاء الأقسام/);
+  assert.match(js,/const canGenerate = selected > 0 && \(!isTemplate \|\| allSelected\)/);
+  assert.match(js,/document\.querySelectorAll\('\.exec-layout-card'\)\.forEach\(card => \{ card\.disabled = isTemplate; \}\)/);
+  assert.match(fs.readFileSync(path.join(root,'Code.gs'),'utf8'),/addRect\(slide,22,101,676,270,theme\.card,true\)/);
   assert.match(js,/mode:\s*slidesMode/);
   assert.match(js,/mallPointRows:/);
   assert.match(js,/fieldPointRows:/);
@@ -154,7 +214,7 @@ test('adaptive design layouts create distinct layouts and select chart visuals',
     revenueRows:[{label:'المولات',value:800},{label:'الترويج',value:450}],
     geoRows:[{label:'بيروت',value:5},{label:'جبل لبنان',value:3}]
   };
-  const design={layout:'analytics',theme:'navy',density:'compact',sections:['charts'],includeCharts:true};
+  const design={layout:'analytics',theme:'navy',density:'compact',sections:['charts','advertising'],includeCharts:true};
   const result=s.buildAdaptiveExecutiveSlides_(data,'monthly',design,{byProduct:[{name:'بن الحموي',salesUSD:650},{name:'سيتي كافيه',salesUSD:400}],adsByType:[{name:'رقمي',adCount:9},{name:'مولات',adCount:3}]},'');
   assert.equal(result.layout,'analytics');
   assert.ok(result.slideCount>=6,'Revenue, geography, product and ad charts should be generated');
@@ -213,7 +273,10 @@ test('UI exposes four selectable designs, date/month/year comparisons and automa
   assert.match(html,/value="months"/);
   assert.match(html,/value="years"/);
   assert.match(html,/id="execSlidesIncludeCharts" checked/);
+  assert.match(html,/id="execSlideSectionsSelectAll"/);
+  assert.match(html,/id="execSlideSectionsClearAll"/);
   assert.match(js,/buildExecComparisonRangeFromUI/);
+  assert.match(js,/if \(!checkedSections\.length\)/);
   assert.match(js,/comparisonRange:\s*comparisonRange/);
   assert.match(js,/includeCharts:/);
   assert.match(js,/exportPptx:/);
@@ -224,4 +287,20 @@ test('PowerPoint export is created from the same generated Google Slides present
   assert.match(code,/function execSlidesExportPptx_\(presentationId, title, targetFolderId, emp\)/);
   assert.match(code,/if\(payload\.exportPptx===true\) pptxExport=execSlidesExportPptx_/);
   assert.match(code,/downloadUrl:pptxExport&&pptxExport\.downloadUrl/);
+});
+
+test('unchecked ad and quality topics are removed from summary and insight narrative too', () => {
+  const s=makeSlidesSandbox();
+  const result=s.buildAdaptiveExecutiveSlides_({
+    presentationTitle:'تنقية النصوص',periodLabel:'شهري',kpiPoints:4,kpiCash:'700 USD',
+    summary1:'الإعلانات: تم تنفيذ 12 إعلانًا خلال الفترة.',
+    summary2:'المبيعات النقدية ارتفعت مقارنة بالفترة السابقة.',
+    summary3:'جودة البيانات: يوجد وزن غير مكتمل لمنتج.',
+    insights:['الإعلانات حققت انتشارًا ملحوظًا.','جودة البيانات تحتاج مراجعة.','أعلى نقطة حققت 120 USD.']
+  },'monthly',{sections:['summary','insights']},null,'');
+  const text=s.presentations[0].slides.flatMap(slide=>slide.elements.map(el=>String(el.text||''))).join('\n');
+  assert.ok(result.slideCount>=4);
+  assert.match(text,/المبيعات النقدية ارتفعت/);
+  assert.match(text,/أعلى نقطة حققت/);
+  assert.doesNotMatch(text,/الإعلانات|إعلانًا|جودة البيانات|غير مكتمل/);
 });
