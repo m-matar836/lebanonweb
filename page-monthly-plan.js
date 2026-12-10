@@ -593,7 +593,7 @@ async function handleMonthlyPlanPage() {
     };
     window.addEventListener('appDataRefreshed', refreshSelectedPlan);
     window.addEventListener('spaViewRevisited', (event) => {
-        if (event?.detail?.route === 'monthly-plan') refreshSelectedPlan();
+        if (event?.detail?.route === 'monthly-plan' && event.detail.allowRefresh !== false) refreshSelectedPlan();
     });
 
     copyPrevBtn?.addEventListener('click', async () => {

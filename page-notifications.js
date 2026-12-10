@@ -68,7 +68,7 @@
     }
     async function fetchData(force) {
         if (inFlight) return inFlight;
-        if (!force && lastLoadedAt && Date.now() - lastLoadedAt < 20000) return lastData;
+        if (!force && lastLoadedAt && Date.now() - lastLoadedAt < 60000) return lastData;
         inFlight = (async () => {
             const result = await apiGet('getNotifications', { limit: 150 });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر تحميل الإشعارات.');
@@ -142,6 +142,6 @@
     };
     if (typeof registerView === 'function') registerView('notifications', handlePage);
     window.addEventListener('spaViewRevisited', event => {
-        if (event.detail?.route === 'notifications') { lastLoadedAt = 0; load(true); }
+        if (event.detail?.route === 'notifications' && event.detail.allowRefresh !== false) load(false);
     });
 })();

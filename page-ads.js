@@ -329,7 +329,7 @@
         }
 
         window.addEventListener('spaViewRevisited', e => {
-            if (e.detail?.route === 'ads') loadAdsCenter(false);
+            if (e.detail?.route === 'ads' && e.detail.allowRefresh !== false) loadAdsCenter(false);
         });
     }
 

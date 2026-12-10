@@ -413,7 +413,6 @@ async function handleDashboardPage() {
 
     let lastView = null;
     async function refreshDashboard(opts = {}) {
-        destroyCharts();
         const campaign = campaignFilter?.value || '';
         const range = rangeFilter?.value || '30';
         let stats, allReports;
@@ -427,6 +426,9 @@ async function handleDashboardPage() {
             [stats, allReports] = await Promise.all([loadDashboardStats(opts.force), loadReports(opts.force)]);
             lastView = { stats, allReports, campaign, range };
         }
+        // حافظ على الرسوم الحالية إلى أن تصل البيانات الجديدة؛ لا تفرغ لوحة التحليلات
+        // أثناء انتظار الشبكة عند العودة إلى التبويب.
+        destroyCharts();
         renderAllView(stats, allReports, campaign, range);
     }
 
@@ -1024,7 +1026,7 @@ async function handleDashboardPage() {
     // (وعند غياب الاتصال نرجع للكاش المعروض) — لأن بيانات التقارير قد تكون تغيّرت.
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event.detail && event.detail.route !== 'dashboard') return;
-        await refreshDashboard({ force: true });
+        if (event.detail.allowRefresh !== false) await refreshDashboard({ force: true });
     });
 
     // بعد زر «تحديث البيانات»: إعادة تحميل التحليلات من الخادم القيم.

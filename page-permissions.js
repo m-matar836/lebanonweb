@@ -131,7 +131,7 @@ async function handlePagePermissionsPage() {
     if (view.dataset.revisitBound !== '1') {
         view.dataset.revisitBound = '1';
         window.addEventListener('spaViewRevisited', (event) => {
-            if (event && event.detail && event.detail.route === 'page-permissions') {
+            if (event && event.detail && event.detail.route === 'page-permissions' && event.detail.allowRefresh !== false) {
                 load();
             }
         });

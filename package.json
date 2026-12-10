@@ -1,8 +1,8 @@
 {
   "name": "hamwi-lebanon-merged-reporting",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
-  "description": "HAMWI PWA with notifications, unified ad execution requests, ReportSettings-driven currency analytics, admin-only backups and archives, and deduplicated SPA navigation.",
+  "description": "HAMWI PWA with instant SPA tab navigation, throttled page refreshes, notifications, and optimized startup sync.",
   "scripts": {
     "test": "node --test \"tests/*.test.js\"",
     "test:marketing": "node --test tests/ads-smart-slides-data.test.js",

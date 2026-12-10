@@ -233,6 +233,7 @@ async function handleMaterialsMovementPage() {
     const movementApprovalFilter = document.getElementById('movementApprovalFilter');
     const movementCountSpan = document.getElementById('movementCount');
     let allMovements = [];
+    let movementLoadedTargetId = '';
 
     const movementApprovalOf = (m) => m.approvalStatus === 'approved' ? 'approved' : (m.approvalStatus === 'rejected' ? 'rejected' : 'pending');
 
@@ -327,8 +328,13 @@ async function handleMaterialsMovementPage() {
 
     async function refreshMovementsAndSummary(targetId) {
         const scopedUserId = String(targetId || viewingTargetId || currentUser.id || '');
-        movementHistoryBody.innerHTML = `<tr><td colspan="8" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i> جاري التحميل...</td></tr>`;
-        inventorySummaryBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i> جاري التحميل...</td></tr>`;
+        const sameTargetHasData = movementLoadedTargetId === scopedUserId;
+        // عند تحديث نفس الموظف أبقِ آخر نتيجة ظاهرة؛ اعرض مؤشر التحميل فقط عند
+        // أول فتح أو عند الانتقال إلى موظف مختلف.
+        if (!sameTargetHasData) {
+            movementHistoryBody.innerHTML = `<tr><td colspan="8" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i> جاري التحميل...</td></tr>`;
+            inventorySummaryBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i> جاري التحميل...</td></tr>`;
+        }
         try {
             const result = await apiGet('getUserFestivalMovements', {
                 userId: String(currentUser.id || ''),
@@ -337,11 +343,15 @@ async function handleMaterialsMovementPage() {
             });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر تحميل الحركات');
             allMovements = Array.isArray(result.movements) ? result.movements : [];
+            movementLoadedTargetId = scopedUserId;
             renderMovementHistory();
             renderInventorySummary();
         } catch (e) {
-            movementHistoryBody.innerHTML = `<tr><td colspan="8" class="text-center text-danger">تعذر تحميل السجل: ${escapeHtmlSafe(e.message || '')}</td></tr>`;
-            inventorySummaryBody.innerHTML = `<tr><td colspan="6" class="text-center text-danger">تعذر تحميل المحصلة</td></tr>`;
+            // لا تستبدل البيانات القديمة برسالة خطأ أثناء تحديث خلفي لنفس الموظف.
+            if (!sameTargetHasData) {
+                movementHistoryBody.innerHTML = `<tr><td colspan="8" class="text-center text-danger">تعذر تحميل السجل: ${escapeHtmlSafe(e.message || '')}</td></tr>`;
+                inventorySummaryBody.innerHTML = `<tr><td colspan="6" class="text-center text-danger">تعذر تحميل المحصلة</td></tr>`;
+            }
         }
     }
 
@@ -475,7 +485,7 @@ async function handleMaterialsMovementPage() {
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event.detail && event.detail.route !== 'movement') return;
         updateMovementScopeUI();
-        await refreshMovementsAndSummary(viewingTargetId);
+        if (event.detail.allowRefresh !== false) await refreshMovementsAndSummary(viewingTargetId);
     });
 
     // بعد زر «تحديث البيانات»: نُحدّث محصلة الشاشة المفتوحة حالاً.

@@ -1359,8 +1359,10 @@ function bindExecDelegationOnce() {
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event.detail && event.detail.route === 'exec-report') {
             initExecComparisonControls();
-            await fetchExecReports(true);
-            renderExecPreview();
+            if (event.detail.allowRefresh !== false) {
+                await fetchExecReports(true);
+                renderExecPreview();
+            }
         }
     });
 
@@ -1413,7 +1415,7 @@ window.addEventListener('hamwiCurrencyChanged', function(ev) {
   } catch (e) {}
 });
 window.addEventListener('spaViewRevisited', function(ev) {
-  if (ev && ev.detail && ev.detail.route === 'exec-report' && typeof refreshCurrencyFromReportSettings === 'function') {
+  if (ev && ev.detail && ev.detail.route === 'exec-report' && ev.detail.allowRefresh !== false && typeof refreshCurrencyFromReportSettings === 'function') {
     refreshCurrencyFromReportSettings();
   }
 });

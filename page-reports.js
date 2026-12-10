@@ -172,7 +172,7 @@ const buildPaymentMethodOptions = (selected = '') => {
     };
     window.addEventListener('appDataRefreshed', refreshPaymentMethods);
     window.addEventListener('spaViewRevisited', event => {
-        if (event?.detail?.route === 'reports') refreshPaymentMethods();
+        if (event?.detail?.route === 'reports' && event.detail.allowRefresh !== false) refreshPaymentMethods();
     });
     // أسعار المستخدم محفوظة منفصلة عن Products المشتركة. نقرأ كاش صاحب الحساب
     // فوراً ثم نحدّثه من الخادم بالتوازي مع تحميل بيانات الصفحة الأساسية.

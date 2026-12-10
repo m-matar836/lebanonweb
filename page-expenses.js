@@ -805,7 +805,9 @@ async function submitHandler(e) {
 
     // العودة إلى الصفحة بعد التنقّل: حدّث قائمة الأوراق للمدير فقط.
     // (المُنشِّط يعمل مرة واحدة لكل جلسة، فتسجيل المستمع كافٍ.)
-    if (canManageSheets()) window.addEventListener('spaViewRevisited', loadSheetsList);
+    if (canManageSheets()) window.addEventListener('spaViewRevisited', event => {
+        if (event.detail?.route === 'expenses' && event.detail.allowRefresh !== false) loadSheetsList();
+    });
 
     // V72: تعديل الشيت وزر «تحديث البيانات» ينتهيان في نفس الكاش، وقبل V72 لم
     // تكن هذه الشاشة تستمع لهما — فكان الكاش يُحدَّث وهذه الشاشة لا تعرضه.
@@ -850,7 +852,7 @@ window.addEventListener('hamwiCurrencyChanged', function(ev) {
   } catch (e) {}
 });
 window.addEventListener('spaViewRevisited', function(ev) {
-  if (ev && ev.detail && ev.detail.route === 'expenses' && typeof refreshCurrencyFromReportSettings === 'function') {
+  if (ev && ev.detail && ev.detail.route === 'expenses' && ev.detail.allowRefresh !== false && typeof refreshCurrencyFromReportSettings === 'function') {
     refreshCurrencyFromReportSettings();
   }
 });

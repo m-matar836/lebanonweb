@@ -168,7 +168,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxIdMJUfqVD8H9WOl43Cj5fIQ1NfhDBC1QdJHHcRvCncOzXsvgvLXUwBE9Uo8O3mpXV/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxt_wLlyHj8MGekjFU1CKu-y9HBOvd2WZntp10_OYBGz_Adut9SBU5FL8qt7JKE3emg/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1277,7 +1277,16 @@ document.addEventListener('DOMContentLoaded', () => {
     setupCacheRefreshButtons();
     setupDataSyncTriggerButton();
     requestOfflineStoragePersistence();
-    setTimeout(() => { updateOfflineStatus(); syncPendingReports(); syncPendingAttendance(); syncPendingMovements(); }, 500);
+    const runIdleSync = () => {
+        updateOfflineStatus();
+        if (document.visibilityState !== 'visible') return;
+        syncPendingReports();
+        syncPendingAttendance();
+        syncPendingMovements();
+    };
+    // مزامنة الطوابير ليست جزءاً من عرض الصفحة؛ اترك المتصفح يرسم الواجهة أولاً.
+    if ('requestIdleCallback' in window) requestIdleCallback(runIdleSync, { timeout: 5000 });
+    else setTimeout(runIdleSync, 2500);
 });
 
 // ===================================================================
@@ -1469,19 +1478,35 @@ function hideAppSplash() {
 }
 
 const viewActivationPromises = Object.create(null);
+// آخر مرة سُمح فيها بتحديث بيانات كل شاشة عند العودة إليها.
+// التنقل نفسه يبقى فورياً؛ لا نطلب الشبكة إلا بعد انتهاء فترة التهدئة.
+const routeRefreshCooldownMs = {
+    dashboard: 120000, 'exec-report': 120000, 'report-center': 120000,
+    history: 90000, movement: 60000, attendance: 60000,
+    expenses: 60000, 'monthly-plan': 90000, 'page-permissions': 120000,
+    salary: 60000, ads: 60000, notifications: 30000, reports: 60000
+};
+const routeDataRefreshAt = Object.create(null);
 function runActivator(route) {
     const fn = viewActivators[route];
     if (!fn) return;
-    // امنع تشغيل تهيئة الشاشة أو spaViewRevisited عدة مرات بالتوازي، خصوصاً
-    // صفحة الصلاحيات التي تقرأ الموظفين من Apps Script عند كل زيارة.
+    // امنع تشغيل تهيئة الشاشة أو spaViewRevisited عدة مرات بالتوازي.
     if (viewActivationPromises[route]) return viewActivationPromises[route];
     const mounted = !!viewMounted[route];
     const task = Promise.resolve().then(() => {
         if (mounted) {
-            window.dispatchEvent(new CustomEvent('spaViewRevisited', { detail: { route } }));
+            const now = Date.now();
+            const cooldown = Number(routeRefreshCooldownMs[route]) || 60000;
+            const previousRefresh = Number(routeDataRefreshAt[route]) || 0;
+            const allowRefresh = !previousRefresh || (now - previousRefresh >= cooldown);
+            if (allowRefresh) routeDataRefreshAt[route] = now;
+            window.dispatchEvent(new CustomEvent('spaViewRevisited', {
+                detail: { route, allowRefresh, cooldownMs: cooldown, lastRefreshAt: previousRefresh }
+            }));
             return;
         }
         viewMounted[route] = true;
+        routeDataRefreshAt[route] = Date.now();
         return fn();
     }).catch(error => {
         console.error('Page activation failed:', route, error);
@@ -1557,6 +1582,7 @@ function bindShellUserControls() {
 }
 
 let routePermissionGatePromise = null;
+let pendingPermissionRoute = null;
 let lastActivatedRouteKey = '';
 function replaceRouteHash(route) {
     // احتفظ بمعاملات المسار (مثل reportId وedit) طالما بقي المسار نفسه.
@@ -1573,15 +1599,26 @@ function activateRoute() {
     const user = getStoredUser();
     const prevRoute = currentRoute;
 
-    // طلب تحديث صلاحيات واحد فقط مهما تكررت hashchange/visibility أثناء التحميل.
+    // تحديث الصلاحيات بالخلفية: لا نوقف التنقل بانتظار Apps Script.
+    // نستخدم الصلاحيات المخزنة فوراً، ثم نراجع المسار المطلوب بعد وصول الصلاحيات الأحدث.
     if (user && route !== 'login' && (!Array.isArray(user.allowedPages) || Date.now() - Number(user.pagePermissionsFetchedAt || 0) >= 60000)) {
+        pendingPermissionRoute = route;
         if (!routePermissionGatePromise) {
             routePermissionGatePromise = ensurePagePermissionsFresh(user).finally(() => {
+                const requestedRoute = pendingPermissionRoute;
+                pendingPermissionRoute = null;
                 routePermissionGatePromise = null;
-                activateRoute();
+                const latestUser = getStoredUser();
+                if (!latestUser || authExpiryHandled) return;
+                bindShellUserControls();
+                // إذا منح التحديث صلاحية لمسار كان محجوباً في الكاش القديم، افتحه الآن.
+                if (requestedRoute && requestedRoute !== 'login' && userCanAccessAppPage(latestUser, requestedRoute)) {
+                    if (routeFromHash() !== requestedRoute) navigateTo(requestedRoute);
+                } else if (!userCanAccessAppPage(latestUser, routeFromHash())) {
+                    navigateTo(homeRouteForUser(latestUser));
+                }
             });
         }
-        return;
     }
 
     // طبّع المسار قبل الرسم: لا نعرض شاشة الدخول مؤقتاً للمستخدم صاحب الجلسة،
@@ -2370,17 +2407,28 @@ window.setAppCurrencyFromSettings = setAppCurrencyFromSettings;
 window.applyCurrencyToDom = applyCurrencyToDom;
 window.formatMoneyWithCurrency = formatMoneyWithCurrency;
 
-// مراقبة تغير القيمة في ReportSettings عند إعادة التحميل أو العودة للصفحة
+// قراءة العملة من ReportSettings مع منع الطلبات المتكررة أثناء التنقّل.
+let currencySettingsCheckedAt = 0;
+let currencySettingsRefreshPromise = null;
 async function refreshCurrencyFromReportSettings() {
-  try {
-    if (typeof apiGet === 'function') {
-      const res = await apiGet('getInitialData', { forceRefresh: '1' });
-      if (res && res.currency) {
-        return setAppCurrencyFromSettings(res);
+  const now = Date.now();
+  if (currencySettingsCheckedAt && now - currencySettingsCheckedAt < 300000) {
+    return applyCurrencyToDom();
+  }
+  if (currencySettingsRefreshPromise) return currencySettingsRefreshPromise;
+  currencySettingsRefreshPromise = (async () => {
+    try {
+      if (typeof apiGet === 'function') {
+        // لا نضيف forceRefresh هنا؛ Service Worker يستطيع إعادة بياناته المخزنة فوراً
+        // بينما يجري التحديث في الخلفية، ولا نحتاج طلباً جديداً من كل شاشة.
+        const res = await apiGet('getInitialData', {});
+        if (res && res.currency) setAppCurrencyFromSettings(res);
       }
-    }
-  } catch (e) {}
-  return applyCurrencyToDom();
+    } catch (e) { /* تبقى العملة المخزنة ظاهرة عند فشل الاتصال */ }
+    finally { currencySettingsCheckedAt = Date.now(); }
+    return applyCurrencyToDom();
+  })().finally(() => { currencySettingsRefreshPromise = null; });
+  return currencySettingsRefreshPromise;
 }
 window.refreshCurrencyFromReportSettings = refreshCurrencyFromReportSettings;
 

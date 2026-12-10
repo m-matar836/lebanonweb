@@ -240,7 +240,7 @@ async function handleAttendancePage() {
     // V58: عند إعادة زيارة شاشة الدوام من قائمة التنقل نُعيد تحميل السجلات.
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event.detail && event.detail.route !== 'attendance') return;
-        await load();
+        if (event.detail.allowRefresh !== false) await load();
     });
 
     // V67: بعد انتهاء تحديث شامل للبيانات نعيد تحميل سجل الدوام عند فتح الشاشة.

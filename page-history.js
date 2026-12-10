@@ -721,17 +721,19 @@ ${(isAdmin || isManager || isAuditor) && String(report.approvalStatus || '').tri
     // الاكتفاء بالكاش عند غياب الاتصال — دون إعادة بناء الواجهة كاملة.
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event.detail && event.detail.route !== 'history') return;
-        try {
-            if (historyServerPagedMode) {
-                await loadHistoryServerPage(true, selectedTargetId);
-            } else {
-                const fresh = await cachedReportsFetch(scopeForAll, { force: true });
-                if (selectedTargetId === 'all' && !sameReportSet(currentReports, fresh)) {
-                    currentReports = fresh;
-                    renderReports(currentReports);
+        if (event.detail.allowRefresh !== false) {
+            try {
+                if (historyServerPagedMode) {
+                    await loadHistoryServerPage(true, selectedTargetId);
+                } else {
+                    const fresh = await cachedReportsFetch(scopeForAll, { force: true });
+                    if (selectedTargetId === 'all' && !sameReportSet(currentReports, fresh)) {
+                        currentReports = fresh;
+                        renderReports(currentReports);
+                    }
                 }
-            }
-        } catch (e) { /* يبقى الكاش المعروض ظاهراً */ }
+            } catch (e) { /* يبقى الكاش المعروض ظاهراً */ }
+        }
         // V58: التنقل من التقارير (زر «عرض التقرير») — التمرير يعمل حتى لو كانت الشاشة مبنية
         // أصلاً ولم تتغير البيانات (لا يُعاد تشغيل renderReports).
         setTimeout(scrollToPendingReport, 80);

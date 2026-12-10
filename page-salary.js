@@ -481,8 +481,8 @@ function renderTotals(advances) {
 
     window.addEventListener('spaViewRevisited', async (event) => {
         if (event?.detail?.route && event.detail.route !== 'salary') return;
-        await loadEmployees();
-        await loadHistory();
+        if (event.detail?.allowRefresh === false) return;
+        await Promise.allSettled([loadEmployees(), loadHistory()]);
     }, { signal });
 
     // V72: زر «تحديث البيانات» وتعديل الشيت ينتهيان في نفس الكاش، ولم تكن هذه
@@ -502,7 +502,7 @@ window.addEventListener('hamwiCurrencyChanged', function(ev) {
   } catch (e) {}
 });
 window.addEventListener('spaViewRevisited', function(ev) {
-  if (ev && ev.detail && ev.detail.route === 'salary' && typeof refreshCurrencyFromReportSettings === 'function') {
+  if (ev && ev.detail && ev.detail.route === 'salary' && ev.detail.allowRefresh !== false && typeof refreshCurrencyFromReportSettings === 'function') {
     refreshCurrencyFromReportSettings();
   }
 });

@@ -26,7 +26,7 @@
 //       إبقاء splash حتى يكتمل الراوتر، ومهلة قصيرة لاستعادة صلاحيات الإقلاع.
 // v113: تصفية الأقسام من كل نصوص التقرير وتحسين بطاقات الشرائح؛ القالب الثابت all-or-nothing,
 //       ولا شريحة جودة عند إلغائها، مع قوالب شرائح أكثر احترافية ومؤشر تحديد الأقسام.
-const CACHE_NAME = 'festival-app-v120-notification-senders-spa-navigation-ads-cleanup-speed';
+const CACHE_NAME = 'festival-app-v121-nonblocking-navigation-route-refresh-throttle';
 const APP_SHELL = [
   './index.html',
   './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-permissions.js','./page-salary.js','./page-exec-report.js','./page-ads.js','./page-report-center.js','./page-notifications.js','./manifest.json','./icons/icon.svg',
@@ -230,3 +230,4 @@ self.addEventListener('fetch', event => {
 // v108: report filters passed into the slide data engine; comparison, competitor and expenses sections supported.
 
 // v120: notification sender names, deterministic SPA tab routing, lighter ads page and cached revisit loads.
+// v121: instant tab switches, background permissions refresh, throttled page revisits and idle offline sync.
