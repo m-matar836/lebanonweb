@@ -168,7 +168,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxt_wLlyHj8MGekjFU1CKu-y9HBOvd2WZntp10_OYBGz_Adut9SBU5FL8qt7JKE3emg/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxIJs0AIgGa3fTpGFU4_hgka8ZKIF4L5vVN2xxvNCnEVyzB_bsrnRdMprjIRkRpXVpu/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -2450,3 +2450,27 @@ window.refreshCurrencyFromReportSettings = refreshCurrencyFromReportSettings;
   window.addEventListener('spaViewRevisited', () => { try { applyCurrencyToDom(); } catch (e) {} });
 })();
 
+
+
+function syncSidebarRoutesByPermissions(user) {
+    try {
+        const u = user || (typeof getStoredUser === 'function' ? getStoredUser() : null);
+        if (!u) return;
+        const role = typeof normalizedUserRole === 'function' ? normalizedUserRole(u) : String(u.role || u.systemRole || '').toLowerCase();
+        const allowed = (role === 'admin')
+            ? new Set(typeof defaultClientPagesForUser === 'function' ? defaultClientPagesForUser(u) : [])
+            : new Set((Array.isArray(u.allowedPages) ? u.allowedPages : (typeof defaultClientPagesForUser === 'function' ? defaultClientPagesForUser(u) : [])).filter(route => {
+                if (route === 'users' || route === 'page-permissions') return false;
+                if (['dashboard', 'exec-report', 'report-center'].includes(route) && !['admin', 'manager'].includes(role)) return false;
+                return true;
+            }));
+        document.querySelectorAll('a[data-route]').forEach(link => {
+            const route = String(link.dataset.route || '').trim();
+            if (!route || route === 'login') return;
+            const ok = allowed.has(route);
+            const li = link.closest('li') || link;
+            li.style.display = ok ? '' : 'none';
+            link.classList.toggle('d-none', !ok);
+        });
+    } catch (e) {}
+}

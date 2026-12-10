@@ -8076,3 +8076,29 @@ function normalizeCurrencyCode_(raw) {
   };
   return map[up] || map[s] || s;
 }
+
+
+function isReportInManagerScope_(report, emp) {
+  const role = String((emp && (emp.systemRole || emp.role)) || '').trim().toLowerCase();
+  if (role === 'admin') return true;
+  if (role !== 'manager') return true;
+  const mgrId = String((emp && emp.id) || '').trim();
+  const teamIds = new Set(typeof getTeamMemberIds === 'function' ? (getTeamMemberIds(mgrId, 'manager') || []) : []);
+  const mgrName = String((emp && (emp.name || emp.username)) || '').trim();
+  const mgrMap = typeof getEmployeeMgrMap === 'function' ? getEmployeeMgrMap() : {};
+  const subNames = typeof collectSubordinateNames === 'function' ? collectSubordinateNames(mgrName, mgrMap) : new Set();
+  const allowedNames = new Set(Array.from(subNames));
+  const users = typeof getUsersLite === 'function' ? getUsersLite() : [];
+  users.forEach(u => {
+    if (teamIds.has(String(u.id || '').trim()) && u.nname) allowedNames.add(u.nname);
+  });
+
+  const ownerId = String((report && (report.userId || report.createdById || report.employeeId)) || '').trim();
+  const ownerName = typeof normalizeName_ === 'function'
+    ? normalizeName_(String((report && (report.createdByName || report.coordinator || report.employeeName)) || ''))
+    : String((report && (report.createdByName || report.coordinator || report.employeeName)) || '').trim().toLowerCase();
+
+  if (ownerId && teamIds.has(ownerId)) return true;
+  if (ownerName && allowedNames.has(ownerName)) return true;
+  return false;
+}
