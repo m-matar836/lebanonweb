@@ -179,3 +179,6 @@ async function handlePagePermissionsPage() {
 }
 
 if (typeof registerView === 'function') registerView('page-permissions', handlePagePermissionsPage);
+
+// Ensure sidebar stays synchronized if permissions change
+try { if (typeof syncSidebarRoutesByPermissions === 'function') syncSidebarRoutesByPermissions(); } catch (e) {}

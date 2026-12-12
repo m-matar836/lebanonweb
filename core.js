@@ -168,7 +168,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxIJs0AIgGa3fTpGFU4_hgka8ZKIF4L5vVN2xxvNCnEVyzB_bsrnRdMprjIRkRpXVpu/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx97dZAhNCnIz-JYmVDi2T0TlDLd6FRFuB12Dy9p7dwiuGF7b2qmbTivyxdRJ27CJdJ/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1412,6 +1412,13 @@ function ensurePagePermissionsFresh(user) {
         }
         if (result.jobPosition != null) latest.jobPosition = String(result.jobPosition);
         persistCurrentUserRecord(latest);
+        if (typeof syncSidebarRoutesByPermissions === 'function') syncSidebarRoutesByPermissions(latest);
+        if (typeof routeFromHash === 'function' && typeof userCanAccessAppPage === 'function') {
+            const activeRoute = routeFromHash();
+            if (activeRoute && activeRoute !== 'login' && !userCanAccessAppPage(latest, activeRoute)) {
+                navigateHome();
+            }
+        }
         return latest;
     }).catch(err => {
         // عند انتهاء الجلسة يجب أن تبقى بيانات الدخول ممسوحة؛ لا نُحيي مستخدماً قديماً.

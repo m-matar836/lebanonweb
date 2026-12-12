@@ -49,7 +49,7 @@
                         <div class="mt-1 text-body-secondary">${escapeHtml(item.message || '')}</div>
                         ${item.senderName ? `<div class="small text-muted mt-2"><i class="fa-solid fa-user-pen me-1"></i>أرسل بواسطة: <strong>${escapeHtml(item.senderName)}</strong></div>` : ''}
                         <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
-                            ${!isRead ? `<button type="button" class="btn btn-sm btn-outline-primary" data-mark-read="${escapeHtml(item.id)}"><i class="fa-solid fa-check me-1"></i>تعليم كمقروء</button>` : '<span class="badge bg-secondary-subtle text-secondary">مقروء</span>'}
+                            ${!isRead ? `<button type="button" class="btn btn-sm btn-outline-primary" data-mark-read="${escapeHtml(item.id)}"><i class="fa-solid fa-check me-1"></i>تمييز كمقروء</button>` : '<span class="badge bg-secondary-subtle text-secondary">مقروء</span>'}
                             ${route ? `<button type="button" class="btn btn-sm btn-link text-decoration-none" data-open-route="${route}">فتح الصفحة المرتبطة <i class="fa-solid fa-arrow-left ms-1"></i></button>` : ''}
                         </div>
                     </div>
@@ -115,7 +115,7 @@
         btn.disabled = true;
         try {
             const result = await apiPost('markAllNotificationsRead', {});
-            if (result?.status !== 'success') throw new Error(result?.message || 'تعذر تعليم الإشعارات كمقروءة.');
+            if (result?.status !== 'success') throw new Error(result?.message || 'تعذر تمييز الإشعارات كمقروءة.');
             lastLoadedAt = 0;
             await load(true);
             if (typeof window.refreshNotificationBadge === 'function') window.refreshNotificationBadge(true);

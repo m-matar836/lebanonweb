@@ -5508,6 +5508,9 @@ function getMonthlyPlan_(monthKey, coordinator, emp) {
     var rowCoord = String(r[hidx('coordinator')] || '').trim();
     if (rowMonth !== mKey) return;
     if (coord && rowCoord !== coord) return;
+    if (!coord && emp && String(emp.systemRole || '').trim().toLowerCase() === 'manager') {
+      if (rowCoord && !canAccessMonthlyPlanCoordinator_(emp, rowCoord)) return;
+    }
     var pid = Number(r[hidx('planId')]);
     if (isFinite(pid) && pid > 0) {
       planId = pid;
@@ -6395,7 +6398,8 @@ function getMarketingReportData_(payload,emp) {
   if(!from||!to||to<from)throw new Error('حدد فترة تقرير صحيحة.');
   const periodType=String(payload.periodType||'custom');
   const all=getReports(emp.id,emp.systemRole,emp.name,'all');
-  const eligible=(Array.isArray(all)?all:[]).filter(marketingIsLebanonReport_);
+  const scopedAll=(Array.isArray(all)?all:[]).filter(r=>typeof isReportInManagerScope_==='function'?isReportInManagerScope_(r,emp):true);
+  const eligible=scopedAll.filter(marketingIsLebanonReport_);
   const filters={campaignFilter:String(payload.campaignFilter||'').trim(),govFilter:String(payload.govFilter||'').trim(),approvalFilter:String(payload.approvalFilter||'all').trim()};
   const matchesReportFilters = r => {
     if(filters.campaignFilter && String(r.campaign||'').trim()!==filters.campaignFilter) return false;

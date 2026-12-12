@@ -26,10 +26,10 @@
 //       إبقاء splash حتى يكتمل الراوتر، ومهلة قصيرة لاستعادة صلاحيات الإقلاع.
 // v113: تصفية الأقسام من كل نصوص التقرير وتحسين بطاقات الشرائح؛ القالب الثابت all-or-nothing,
 //       ولا شريحة جودة عند إلغائها، مع قوالب شرائح أكثر احترافية ومؤشر تحديد الأقسام.
-const CACHE_NAME = 'festival-app-v121-nonblocking-navigation-route-refresh-throttle';
+const CACHE_NAME = 'festival-app-v122-full-offline-scoped-permissions';
 const APP_SHELL = [
   './index.html',
-  './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-permissions.js','./page-salary.js','./page-exec-report.js','./page-ads.js','./page-report-center.js','./page-notifications.js','./manifest.json','./icons/icon.svg',
+  './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-permissions.js','./page-salary.js','./page-exec-report.js','./page-ads.js','./page-report-center.js','./page-notifications.js','./manifest.json','./icons/icon.svg','./icons/complaints/bean.svg','./icons/complaints/opinion.svg','./icons/complaints/site.svg','./icons/complaints/change-mind-icon.png','./icons/complaints/city-note-icon.png','./icons/complaints/hamwi-note-icon.png','./icons/complaints/soup.png',
   'https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css',
   'https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/js/bootstrap.bundle.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.1.1/css/all.min.css',
