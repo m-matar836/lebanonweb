@@ -171,7 +171,7 @@ function bumpDataVersion_(scope) {
 // يملك جلسة، وإلا كان دخوله التالي يقرأ بيانات قديمة. لا يُعيد سوى رقم.
 function getDataVersion() {
   const v = getDataVersion_();
-  return { status: 'success', currency: reportCurrency, version: v.version, scope: v.scope };
+  return { status: 'success', currency: getReportSettingsCurrency_(), version: v.version, scope: v.scope };
 }
 
 function invalidateCachesForScope_(scope) {
@@ -509,7 +509,7 @@ function doGet(e) {
     assertPagePermissionForAction_('GET', action, emp);
     let response;
     switch (action) {
-      case "getInitialData": response = getInitialData(e.parameter.forceRefresh === "1"); break;
+      case "getInitialData": response = getInitialData(e.parameter.forceRefresh === "1", emp); break;
       case "getMonthlyPlan":
   response = getMonthlyPlan_(e.parameter.monthKey, e.parameter.coordinator, emp);
   break;
@@ -1464,11 +1464,17 @@ function getCompetitorProductsFromSheet() {
   }).filter(p => p.name && !p.cancelled);
 }
 
-function getInitialData(forceRefresh) {
+function getInitialData(forceRefresh, emp) {
   const cacheKey = INITIAL_DATA_CACHE_KEY;
   if (!forceRefresh) {
     const cachedData = cacheGetChunked_(cacheKey);
-    if (cachedData) return cachedData;
+    if (cachedData) {
+      if (emp && String(emp.systemRole || '').trim().toLowerCase() === 'manager' && Array.isArray(cachedData.employees)) {
+        const teamSet = new Set((getManagerTeamIds(String(emp.id || '')) || []).map(String));
+        return Object.assign({}, cachedData, { employees: cachedData.employees.filter(x => teamSet.has(String(x.id || ''))) });
+      }
+      return cachedData;
+    }
   } else {
     clearInitialDataCache_();
   }
@@ -1532,6 +1538,10 @@ function getInitialData(forceRefresh) {
     // unreachable. If it ever fires, drop whatever partial set was written so a
     // later read cannot mistake it for a complete one.
     clearInitialDataCache_();
+  }
+  if (emp && String(emp.systemRole || '').trim().toLowerCase() === 'manager' && Array.isArray(initialData.employees)) {
+    const teamSet = new Set((getManagerTeamIds(String(emp.id || '')) || []).map(String));
+    return Object.assign({}, initialData, { employees: initialData.employees.filter(x => teamSet.has(String(x.id || ''))) });
   }
   return initialData;
 }
@@ -3796,7 +3806,7 @@ function getNotifications_(emp, limit) {
   const sh = ensureNotificationsSheet_();
   if (sh.getLastRow() < 2) return { status:'success', notifications:[], unreadCount:0, permissionSheetName:APP_NOTIFICATIONS_SHEET_ };
   const hm = notificationHeaderMap_(sh);
-  const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+  const values = sh.getRange(2,1,sh.getLastRow(),sh.getLastColumn()).getValues();
   const empId = String(emp && emp.id || '').trim();
   const username = String(emp && emp.username || '').trim().toLowerCase();
   const all = [];
@@ -3815,9 +3825,10 @@ function getNotifications_(emp, limit) {
       senderId: hm.createdById !== undefined ? String(row[hm.createdById] || '') : '',
       createdAt: row[hm.createdAt] instanceof Date ? row[hm.createdAt].toISOString() : String(row[hm.createdAt] || ''),
       readAt: row[hm.readAt] instanceof Date ? row[hm.readAt].toISOString() : String(row[hm.readAt] || ''),
-      isRead: String(row[hm.isRead] || '').toLowerCase() === 'true' || row[hm.isRead] === true
+      isRead: String(row[hm.isRead] || '').toLowerCase() === 'true' || row[hm.isRead] === true || String(row[hm.readAt] || '').trim() !== ''
     });
   });
+  all.forEach(function(n){ n.read = !!n.isRead; });
   all.sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const unreadCount = all.filter(x => !x.isRead).length;
   const max = Math.max(1, Math.min(200, Number(limit) || 100));
@@ -3830,7 +3841,7 @@ function markNotificationRead_(payload, emp) {
   const sh = ensureNotificationsSheet_();
   if (sh.getLastRow() < 2) throw new Error('الإشعار غير موجود.');
   const hm = notificationHeaderMap_(sh);
-  const rows = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+  const rows = sh.getRange(2,1,sh.getLastRow(),sh.getLastColumn()).getValues();
   const empId = String(emp && emp.id || '').trim();
   const username = String(emp && emp.username || '').trim().toLowerCase();
   for (let i=0;i<rows.length;i++) {
@@ -3849,7 +3860,7 @@ function markAllNotificationsRead_(emp) {
   const sh = ensureNotificationsSheet_();
   if (sh.getLastRow() < 2) return { status:'success', updated:0 };
   const hm = notificationHeaderMap_(sh);
-  const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+  const values = sh.getRange(2,1,sh.getLastRow(),sh.getLastColumn()).getValues();
   const empId = String(emp && emp.id || '').trim();
   const username = String(emp && emp.username || '').trim().toLowerCase();
   const now = new Date();
@@ -4644,7 +4655,7 @@ function rejectExpenses(payload, emp) {
 // ===============================================================
 
 const SALARY_ADVANCES_SHEET_NAME = 'SalaryAdvances';
-const SALARY_ADVANCES_HEADERS = ['date', 'employeeId', 'employeeName', 'type', 'amount', 'notes', 'createdById', 'createdByName', 'createdAt', 'installments', 'id', 'approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason', 'rejectionBy', 'lastEditedBy', 'lastEditedAt'];
+const SALARY_ADVANCES_HEADERS = ['date', 'employeeId', 'employeeName', 'type', 'amount', 'notes', 'createdById', 'createdByName', 'createdAt', 'installments', 'id', 'approvalStatus', 'approvedBy', 'approvedAt', 'rejectionReason', 'rejectionBy', 'lastEditedBy', 'lastEditedAt', 'clientRequestId'];
 
 // أنواع السجل المسموح بها. 'loan' = قرض، وهو الوحيد الذي يحمل عدد دفعات.
 const SALARY_ADVANCE_TYPES = ['advance', 'deduction', 'loan'];
@@ -4750,8 +4761,8 @@ function saveSalaryAdvance(payload, requester) {
   try {
     const sheet = ensureSalaryAdvancesSheet_();
     const col = salaryAdvancesHeaderIndex_(sheet);
-    const requestId = String(payload.requestId || '').trim();
-    const idemKey = requestId ? ('salAdv:' + requesterId + ':' + requestId) : '';
+    const clientReqId = String(payload.clientRequestId || payload.requestId || '').trim();
+    const idemKey = clientReqId ? ('salAdv:' + requesterId + ':' + clientReqId) : '';
     const scriptCache = CacheService.getScriptCache();
     if (idemKey) {
       try {
@@ -4759,6 +4770,18 @@ function saveSalaryAdvance(payload, requester) {
           return { status: 'success', message: 'تم حفظ السلفة بنجاح.', duplicate: true };
         }
       } catch (e) { /* إذا تعذر الكاش نكمل مع حماية القفل */ }
+    }
+    const hdrRow = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(h => String(h || '').trim());
+    const reqColIdx = hdrRow.indexOf('clientRequestId');
+    if (clientReqId && sheet.getLastRow() > 1 && reqColIdx >= 0) {
+      const existingReqRows = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
+      const idColIdx = col('id', 10);
+      for (let i = 0; i < existingReqRows.length; i++) {
+        if (String(existingReqRows[i][reqColIdx] || '').trim() === clientReqId) {
+          const existingId = String(existingReqRows[i][idColIdx] || '').trim();
+          return { status: 'success', message: 'تم حفظ السلفة مسبقاً.', duplicate: true, id: existingId };
+        }
+      }
     }
 
     const width = Math.max(sheet.getLastColumn(), SALARY_ADVANCES_HEADERS.length);
@@ -4784,6 +4807,7 @@ function saveSalaryAdvance(payload, requester) {
     }
     row[col('lastEditedBy', 16)] = String(req.name || '');
     row[col('lastEditedAt', 17)] = now;
+    row[col('clientRequestId', 18)] = clientReqId;
 
     sheet.appendRow(row);
     // يُكتب مفتاح منع التكرار بعد نجاح appendRow، حتى لا يُمنع المستخدم من
@@ -7034,11 +7058,16 @@ function execSlidesSafeNumber_(value) {
 
 function buildAdaptiveExecutiveSlides_(slideData, periodType, design, marketingData, targetFolderId, comparisonData) {
   const d = slideData || {};
+  const currency = String(d.currencySymbol || d.currency || 'USD');
   const theme = execSlidesSmartTheme_(periodType, design);
   const sections = execSlidesNormalizeSections_(design && design.sections);
+  const siteReadings = (d && d.siteReadings) || (design && design.siteReadings) || null;
+  if (siteReadings && Array.isArray(d.insights)) {
+    const opsNote = `قراءات الموقع للفترة: الدوام (${siteReadings.attendanceCount || 0}) · حركات المواد (${siteReadings.movementCount || 0}) · المصروفات (${Number(siteReadings.expensesTotal || 0).toLocaleString()} ${currency} عبر ${siteReadings.expensesCount || 0} يوم)`;
+    if (d.insights.indexOf(opsNote) === -1) d.insights = d.insights.concat([opsNote]);
+  }
   if (!sections.length) throw new Error('لم يتم اختيار أي قسم. حدد قسمًا واحدًا على الأقل قبل إنشاء العرض.');
   const sectionSet = new Set(sections);
-  const currency = String(d.currencySymbol || d.currency || 'USD');
   const periodLabel = String(d.periodLabel || d.periodText || 'الفترة المحددة');
   const title = String((design && design.title) || d.presentationTitle || ('تقرير HAMWI التنفيذي — ' + periodLabel)).slice(0, 140);
   const subtitle = String((design && design.subtitle) || d.s1Subtitle || 'تقرير الأداء التشغيلي والميداني').slice(0, 180);
@@ -7630,7 +7659,11 @@ function generateExecutiveGoogleSlides_(payload, emp) {
     if(payload.comparisonRange && design.includeComparison!==false) {
       comparisonData=execSlidesBuildCustomComparison_(payload.comparisonRange,emp,{campaignFilter:payload.campaignFilter||'',govFilter:payload.govFilter||'',approvalFilter:payload.approvalFilter||'all'});
     }
-    const built = buildAdaptiveExecutiveSlides_(d, periodType, design, marketingData, targetFolderId, comparisonData);
+    let siteReadings = null;
+    try { siteReadings = execCollectSiteOperationalReadings_(dateFrom, dateTo, emp); } catch(eSiteReadings) { siteReadings = null; }
+    const enrichedSlideData = Object.assign({}, d, { siteReadings: siteReadings });
+    const enrichedDesign = Object.assign({}, design, { siteReadings: siteReadings });
+    const built = buildAdaptiveExecutiveSlides_(enrichedSlideData, periodType, enrichedDesign, marketingData, targetFolderId, comparisonData);
     const adaptiveUrl = 'https://docs.google.com/presentation/d/' + built.presentationId + '/edit';
     let pptxExport=null;
     if(payload.exportPptx===true) pptxExport=execSlidesExportPptx_(built.presentationId,String((design&&design.title)||d.presentationTitle||('HAMWI_Report_'+periodType)),targetFolderId,emp);
@@ -8105,4 +8138,55 @@ function isReportInManagerScope_(report, emp) {
   if (ownerId && teamIds.has(ownerId)) return true;
   if (ownerName && allowedNames.has(ownerName)) return true;
   return false;
+}
+
+
+
+
+function execCollectSiteOperationalReadings_(dateFrom, dateTo, emp) {
+  const fromKey = String(dateFrom || '').slice(0, 10);
+  const toKey = String(dateTo || '').slice(0, 10);
+  const uid = emp ? String(emp.id || '') : '';
+  const urole = emp ? String(emp.systemRole || emp.role || '') : '';
+  const uname = emp ? String(emp.name || '') : '';
+  const readings = {
+    attendanceCount: 0,
+    movementCount: 0,
+    expensesTotal: 0,
+    expensesCount: 0
+  };
+  try {
+    if (typeof getAttendance === 'function' && emp) {
+      const attRes = getAttendance(uid, urole, uname, 'all');
+      const rows = (attRes && Array.isArray(attRes.records)) ? attRes.records : (Array.isArray(attRes && attRes.data) ? attRes.data : (Array.isArray(attRes) ? attRes : []));
+      readings.attendanceCount = rows.filter(r => {
+        const dk = String((r && (r.date || r.createdAt || r.timestamp)) || '').slice(0, 10);
+        return (!fromKey || dk >= fromKey) && (!toKey || dk <= toKey);
+      }).length;
+    }
+  } catch (eAtt) {}
+  try {
+    if (typeof getUserFestivalMovements === 'function' && emp) {
+      const movRes = getUserFestivalMovements(uid, urole, 'all');
+      const mRows = (movRes && Array.isArray(movRes.movements)) ? movRes.movements : (Array.isArray(movRes && movRes.data) ? movRes.data : (Array.isArray(movRes) ? movRes : []));
+      readings.movementCount = mRows.filter(r => {
+        const dk = String((r && (r.date || r.createdAt)) || '').slice(0, 10);
+        return (!fromKey || dk >= fromKey) && (!toKey || dk <= toKey);
+      }).length;
+    }
+  } catch (eMov) {}
+  try {
+    if (typeof getExpensesList === 'function' && emp) {
+      const expRes = getExpensesList(emp);
+      const days = (expRes && Array.isArray(expRes.days)) ? expRes.days : [];
+      days.forEach(d => {
+        const dk = String((d && d.dateKey) || '').slice(0, 10);
+        if ((!fromKey || dk >= fromKey) && (!toKey || dk <= toKey)) {
+          readings.expensesCount += 1;
+          readings.expensesTotal += Number(d.total) || 0;
+        }
+      });
+    }
+  } catch (eExp) {}
+  return readings;
 }

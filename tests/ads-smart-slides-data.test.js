@@ -74,6 +74,7 @@ test('Google Slides generator defaults to adaptive mode and returns a defined ti
   const sandbox = {
     PropertiesService: { getScriptProperties() { return { getProperty() { return ''; }, setProperty() {} }; } },
     getReportSettingsCurrency_() { return 'USD'; },
+    execCollectSiteOperationalReadings_() { return { attendanceCount: 0, movementCount: 0 }; },
     buildAdaptiveExecutiveSlides_() { return { presentationId: 'new-slide-id', slideCount: 6, theme: 'HAMWI', folderWarning: '' }; },
     getMarketingReportData_() { throw new Error('Should not load marketing data when disabled'); }
   };

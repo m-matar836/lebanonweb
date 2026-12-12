@@ -1050,7 +1050,7 @@ function bindExecDelegationOnce() {
             document.querySelectorAll('.exec-design-card').forEach(card => {
                 card.classList.toggle('is-active', card.getAttribute('data-period') === execState.currentPeriod);
             });
-            renderExecPreview();
+            applyExecPeriodDesignPreset_(execState.currentPeriod);
             return;
         }
 
@@ -1244,7 +1244,7 @@ function bindExecDelegationOnce() {
                     dateFrom: metrics.period.start,
                     dateTo: metrics.period.end,
                     country: 'Lebanon',
-                    currency: 'USD',
+                    currency: __cSym,
                     mallsRevenueValue: Number(metrics.mallsRevenue || 0),
                     fieldRevenueValue: Number(metrics.nonMallsRevenue || 0),
                     tastingSachets: Number(metrics.tastingSachets || 0),
@@ -1282,7 +1282,10 @@ function bindExecDelegationOnce() {
                 }
 
                 const slidesMode = document.getElementById('execSlidesMode')?.value || 'adaptive';
+                const activePeriodNow = (execState.currentPeriod || (typeof window.getExecSelectedPeriod === 'function' ? window.getExecSelectedPeriod() : 'daily'));
                 const design = {
+                    periodType: activePeriodNow,
+                    templateStyle: `${activePeriodNow}-${document.getElementById('execSlidesLayout')?.value || 'executive'}`,
                     layout: document.getElementById('execSlidesLayout')?.value || 'executive',
                     theme: document.getElementById('execSlidesTheme')?.value || 'hamwi',
                     density: document.getElementById('execSlidesDensity')?.value || 'balanced',
@@ -1585,3 +1588,35 @@ function updateExecSlideSectionSelection_() {
     }
   });
 })();
+
+
+function applyExecPeriodDesignPreset_(period) {
+    const p = String(period || 'daily').toLowerCase();
+    const presets = {
+        daily:   { layout: 'executive', theme: 'hamwi',   density: 'balanced', colors: ['#681F2B', '#C6A15B', '#F6F2ED'], styleLabel: 'التنفيذي الفاخر (يومي)' },
+        weekly:  { layout: 'analytics', theme: 'navy',    density: 'compact',  colors: ['#102F4A', '#35B8A5', '#F1F5F8'], styleLabel: 'التحليلي المتقدم (أسبوعي)' },
+        monthly: { layout: 'editorial', theme: 'minimal', density: 'spacious', colors: ['#263445', '#B68B4A', '#F5F6F7'], styleLabel: 'التحريري الراقي (شهري)' },
+        yearly:  { layout: 'modern',    theme: 'emerald', density: 'balanced', colors: ['#064E3B', '#E0A52E', '#F2F7F3'], styleLabel: 'السنوي الاستراتيجي (سنوي)' }
+    };
+    const cfg = presets[p] || presets.daily;
+    const layoutEl = document.getElementById('execSlidesLayout');
+    if (layoutEl) layoutEl.value = cfg.layout;
+    document.querySelectorAll('.exec-layout-card').forEach(card => {
+        const active = card.getAttribute('data-layout') === cfg.layout;
+        card.classList.toggle('is-active', active);
+        card.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const themeEl = document.getElementById('execSlidesTheme');
+    if (themeEl) themeEl.value = cfg.theme;
+    const densityEl = document.getElementById('execSlidesDensity');
+    if (densityEl) densityEl.value = cfg.density;
+    ['execSlidesPrimaryColor', 'execSlidesAccentColor', 'execSlidesBackgroundColor'].forEach((id, idx) => {
+        const inp = document.getElementById(id);
+        if (inp) inp.value = cfg.colors[idx];
+    });
+    const badge = document.getElementById('execActiveDesignBadge');
+    if (badge) badge.textContent = cfg.styleLabel;
+    try {
+        if (typeof renderExecPreview === 'function') renderExecPreview();
+    } catch (e) {}
+}

@@ -43,12 +43,12 @@ async function handleAttendancePage() {
     });
 
     const reviewAttendance = async (button, timestamp, username, status) => {
+        const original = button.innerHTML;
         try {
             const rejectReason = status === 'rejected' ? (prompt('سبب رفض سجل الدوام:') || '').trim() : '';
             if (status === 'rejected' && !rejectReason) { alert('يرجى كتابة سبب الرفض.'); return; }
             if (status === 'approved' && !confirm('اعتماد سجل الدوام هذا؟')) return;
             button.disabled = true;
-            const original = button.innerHTML;
             button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
             const result = await apiPost('approveAttendance', { timestamp, username, role: user.role || '', status, reason: rejectReason, approvedBy: user.name || '', approvedAt: new Date().toISOString() });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'فشل العملية');

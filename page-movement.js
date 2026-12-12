@@ -209,12 +209,12 @@ async function handleMaterialsMovementPage() {
     });
 
     const reviewMovement = async (button, id, status) => {
+        const original = button.innerHTML;
         try {
             const rejectReason = status === 'rejected' ? (window.prompt('سبب رفض الحركة:') || '').trim() : '';
             if (status === 'rejected' && !rejectReason) { alert('يرجى كتابة سبب الرفض.'); return; }
             if (status === 'approved' && !confirm('اعتماد هذه الحركة؟')) return;
             button.disabled = true;
-            const original = button.innerHTML;
             button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
             const result = await apiPost('approveMovement', { id, role: currentUser.role || '', status, reason: rejectReason, approvedBy: currentUser.name || '', approvedAt: new Date().toISOString() });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'فشل العملية');

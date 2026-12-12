@@ -35,7 +35,7 @@
             return;
         }
         wrap.innerHTML = items.map(item => {
-            const isRead = !!item.isRead;
+            const isRead = !!(item.isRead || item.read);
             const icon = icons[item.type] || icons.info;
             const route = allowedRoutes.has(String(item.route || '')) ? String(item.route) : '';
             return `<article class="notification-card border rounded-3 p-3 ${isRead ? 'bg-body-tertiary' : 'border-primary-subtle bg-primary bg-opacity-10'}" data-notification-id="${escapeHtml(item.id)}">
@@ -66,16 +66,67 @@
             if (typeof navigateTo === 'function') navigateTo(route);
         }));
     }
+    function notifCacheStorageKey() {
+        return typeof ownerScopedKey === 'function' ? ownerScopedKey('notificationsCache_v1') : 'notificationsCache_v1';
+    }
+    function notifReadIdsStorageKey() {
+        return typeof ownerScopedKey === 'function' ? ownerScopedKey('notificationsReadIds_v1') : 'notificationsReadIds_v1';
+    }
+    function readLocalReadIds() {
+        try {
+            const set = new Set(JSON.parse(localStorage.getItem(notifReadIdsStorageKey()) || '[]'));
+            set.delete('__ALL__'); // legacy flag: it hid every future notification on this device
+            return set;
+        } catch (e) { return new Set(); }
+    }
+    function writeLocalReadIds(set) {
+        try { localStorage.setItem(notifReadIdsStorageKey(), JSON.stringify(Array.from(set))); } catch (e) {}
+    }
+    function applyOfflineReadState(list) {
+        const readSet = readLocalReadIds();
+        const readAll = readSet.has('__ALL__');
+        const items = (Array.isArray(list) ? list : []).map(n => {
+            const id = String(n.id || n.notificationId || '');
+            const serverRead = !!(n.isRead === true || n.read === true || String(n.isRead || '').toLowerCase() === 'true');
+            const isRead = !!(serverRead || readAll || (id && readSet.has(id)));
+            return Object.assign({}, n, { id: id || n.id, read: isRead, isRead: isRead });
+        });
+        const unreadCount = items.reduce((acc, n) => acc + (n.isRead ? 0 : 1), 0);
+        return { notifications: items, unreadCount };
+    }
     async function fetchData(force) {
         if (inFlight) return inFlight;
         if (!force && lastLoadedAt && Date.now() - lastLoadedAt < 60000) return lastData;
         inFlight = (async () => {
-            const result = await apiGet('getNotifications', { limit: 150 });
-            if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر تحميل الإشعارات.');
-            lastData = { notifications: Array.isArray(result.notifications) ? result.notifications : [], unreadCount: Number(result.unreadCount) || 0 };
-            lastLoadedAt = Date.now();
-            setBadge(lastData.unreadCount);
-            return lastData;
+            try {
+                const result = await apiGet('getNotifications', { limit: 150, _refresh: 1 });
+                if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر تحميل الإشعارات.');
+                const srvList = Array.isArray(result.notifications) ? result.notifications : [];
+                const readSet = readLocalReadIds();
+                if (readSet.size > 0) {
+                    const remaining = new Set();
+                    readSet.forEach(rid => {
+                        const found = srvList.find(n => String(n.id || '') === String(rid));
+                        if (!found || !(found.isRead || found.read)) remaining.add(rid);
+                    });
+                    writeLocalReadIds(remaining);
+                }
+                const merged = applyOfflineReadState(srvList);
+                lastData = merged;
+                lastLoadedAt = Date.now();
+                try { localStorage.setItem(notifCacheStorageKey(), JSON.stringify(merged.notifications)); } catch (e) {}
+                setBadge(lastData.unreadCount);
+                return lastData;
+            } catch (err) {
+                const cachedRaw = localStorage.getItem(notifCacheStorageKey());
+                if (cachedRaw) {
+                    const merged = applyOfflineReadState(JSON.parse(cachedRaw));
+                    lastData = merged;
+                    setBadge(lastData.unreadCount);
+                    return lastData;
+                }
+                throw err;
+            }
         })();
         try { return await inFlight; } finally { inFlight = null; }
     }
@@ -97,6 +148,22 @@
     async function markOne(id, btn) {
         if (!id || btn?.disabled) return;
         if (btn) btn.disabled = true;
+        const readSet = readLocalReadIds();
+        readSet.add(String(id));
+        writeLocalReadIds(readSet);
+        lastData.notifications = (lastData.notifications || []).map(n => {
+            if (String(n.id || n.notificationId || '') === String(id)) {
+                return Object.assign({}, n, { read: true, isRead: true });
+            }
+            return n;
+        });
+        lastData = applyOfflineReadState(lastData.notifications);
+        render(lastData.notifications);
+        setBadge(lastData.unreadCount);
+        if (!navigator.onLine && typeof queueAppActionOffline === 'function') {
+            await queueAppActionOffline('markNotificationRead', { id }, { summary: `قراءة إشعار ${id}` });
+            return;
+        }
         try {
             const result = await apiPost('markNotificationRead', { id });
             if (result?.status !== 'success') throw new Error(result?.message || 'تعذر تحديث الإشعار.');
@@ -105,6 +172,9 @@
             if (typeof window.refreshNotificationBadge === 'function') window.refreshNotificationBadge(true);
         } catch (error) {
             if (btn) btn.disabled = false;
+            const rollback = readLocalReadIds(); rollback.delete(String(id)); writeLocalReadIds(rollback);
+            lastData = applyOfflineReadState(lastData.notifications.map(n => String(n.id) === String(id) ? Object.assign({}, n, { read: false, isRead: false }) : n));
+            render(lastData.notifications); setBadge(lastData.unreadCount);
             const status = $('notificationsStatus');
             if (status) { status.className = 'small text-danger mb-3'; status.textContent = error.message || 'تعذر تحديث الإشعار.'; }
         }
@@ -113,6 +183,17 @@
         const btn = $('notificationsMarkAllBtn');
         if (!btn || btn.disabled) return;
         btn.disabled = true;
+        const readSet = readLocalReadIds();
+        const markedIds = lastData.notifications.filter(n => !n.isRead).map(n => String(n.id || ''));
+        markedIds.forEach(rid => readSet.add(rid));
+        writeLocalReadIds(readSet);
+        lastData = applyOfflineReadState(lastData.notifications);
+        render(lastData.notifications);
+        setBadge(0);
+        if (!navigator.onLine && typeof queueAppActionOffline === 'function') {
+            await queueAppActionOffline('markAllNotificationsRead', {}, { summary: 'تحديد كل الإشعارات كمقروءة' });
+            return;
+        }
         try {
             const result = await apiPost('markAllNotificationsRead', {});
             if (result?.status !== 'success') throw new Error(result?.message || 'تعذر تمييز الإشعارات كمقروءة.');
@@ -123,6 +204,9 @@
             const status = $('notificationsStatus');
             if (status) { status.className = 'small text-danger mb-3'; status.textContent = error.message || 'تعذر تحديث الإشعارات.'; }
             btn.disabled = false;
+            const rollback = readLocalReadIds(); markedIds.forEach(rid => rollback.delete(rid)); writeLocalReadIds(rollback);
+            lastData = applyOfflineReadState(lastData.notifications.map(n => markedIds.includes(String(n.id || '')) ? Object.assign({}, n, { read: false, isRead: false }) : n));
+            render(lastData.notifications); setBadge(lastData.unreadCount);
         }
     }
     function handlePage() {

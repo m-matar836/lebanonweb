@@ -26,7 +26,9 @@
 //       إبقاء splash حتى يكتمل الراوتر، ومهلة قصيرة لاستعادة صلاحيات الإقلاع.
 // v113: تصفية الأقسام من كل نصوص التقرير وتحسين بطاقات الشرائح؛ القالب الثابت all-or-nothing,
 //       ولا شريحة جودة عند إلغائها، مع قوالب شرائح أكثر احترافية ومؤشر تحديد الأقسام.
-const CACHE_NAME = 'festival-app-v122-full-offline-scoped-permissions';
+// v123: إصلاح حالة «مقروء» للإشعارات (تطابق isRead/read وتجاوز كاش stale-while-revalidate عبر _refresh)،
+//       وزر رفض ورقة المصاريف، ومتغير original في اعتماد/رفض الدوام والحركات.
+const CACHE_NAME = 'festival-app-v123-merged-cl-gr';
 const APP_SHELL = [
   './index.html',
   './style.css','./core.js','./page-monthly-plan.js','./page-login.js','./page-reports.js','./page-expenses.js','./page-history.js','./page-dashboard.js','./page-movement.js','./page-attendance.js','./page-users.js','./page-permissions.js','./page-salary.js','./page-exec-report.js','./page-ads.js','./page-report-center.js','./page-notifications.js','./manifest.json','./icons/icon.svg','./icons/complaints/bean.svg','./icons/complaints/opinion.svg','./icons/complaints/site.svg','./icons/complaints/change-mind-icon.png','./icons/complaints/city-note-icon.png','./icons/complaints/hamwi-note-icon.png','./icons/complaints/soup.png',
@@ -46,14 +48,16 @@ const APP_SHELL = [
 const CACHEABLE_API_ACTIONS = new Set([
   'getInitialData','getMonthlyPlan','getReports','getReportsPage','getReportById','findProductByBarcode','getCompetitorProducts',
   'getUserFestivalMovements','getTeamOptions','getAttendance','getStatusOptions',
-  'getExpensesOptions','getExpensesByDate','getExpensesList','getMarketingReportData','getAdsCenterData'
+  'getExpensesOptions','getExpensesByDate','getExpensesList','getMarketingReportData','getAdsCenterData',
+  'getDashboardData','getExecutiveReportData','getNotifications','getMyPagePermissions','getUsersLite','getUserProductPrices','getSalaryAdvances'
 ]);
 // هذه الاستجابات تختلف حسب المستخدم/الدور. نربط كاشها ببصمة SHA-256 لرمز
 // الجلسة بدلاً من حفظ الرمز نفسه أو مشاركة الاستجابة بين جميع الحسابات.
 const USER_SCOPED_API_ACTIONS = new Set([
   'getMonthlyPlan','getReports','getReportsPage','getReportById',
   'getUserFestivalMovements','getTeamOptions','getAttendance',
-  'getExpensesByDate','getExpensesList','getMarketingReportData','getAdsCenterData'
+  'getExpensesByDate','getExpensesList','getMarketingReportData','getAdsCenterData',
+  'getDashboardData','getExecutiveReportData','getNotifications','getMyPagePermissions','getUsersLite','getUserProductPrices','getSalaryAdvances'
 ]);
 
 

@@ -403,21 +403,31 @@ function renderTotals(advances) {
         if (submitBtn) { submitBtn.disabled = true; submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...'; }
         salarySubmitInFlight = true;
         try {
-            const requestId = salaryRequestId();
-                        let result;
+            const clientRequestId = salaryRequestId();
+            const salPayload = editingAdvanceId ? {
+                id: editingAdvanceId,
+                rowIndex: editingRowIndex,
+                employeeId,
+                amount,
+                type,
+                notes,
+                date,
+                installments,
+                clientRequestId
+            } : { employeeId, amount, type, notes, date, installments, requestId: clientRequestId, clientRequestId };
+            if (!navigator.onLine && typeof queueAppActionOffline === 'function') {
+                const offlineAction = editingAdvanceId ? 'updateSalaryAdvance' : 'saveSalaryAdvance';
+                await queueAppActionOffline(offlineAction, salPayload, { summary: `سلفة ${date} (${amount})` });
+                notify('🔴 بدون إنترنت — تم حفظ السلفة محلياً وستُرسل تلقائياً عند عودة الاتصال.');
+                clearEditMode();
+                if (form) form.reset();
+                return;
+            }
+            let result;
             if (editingAdvanceId) {
-                result = await apiPost('updateSalaryAdvance', {
-                    id: editingAdvanceId,
-                    rowIndex: editingRowIndex,
-                    employeeId,
-                    amount,
-                    type,
-                    notes,
-                    date,
-                    installments
-                });
+                result = await apiPost('updateSalaryAdvance', salPayload);
             } else {
-                result = await apiPost('saveSalaryAdvance', { employeeId, amount, type, notes, date, installments, requestId });
+                result = await apiPost('saveSalaryAdvance', salPayload);
             }
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الحفظ');
             notify(result.message || (editingAdvanceId ? 'تم تعديل السلفة بنجاح.' : 'تم حفظ السلفة بنجاح.'));

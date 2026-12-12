@@ -168,7 +168,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx97dZAhNCnIz-JYmVDi2T0TlDLd6FRFuB12Dy9p7dwiuGF7b2qmbTivyxdRJ27CJdJ/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzOBccUa_5eUuPGBh_9N_M_Gk1N4kdsMMY8xH4EA8iMc8rSbWL4hEhGm4Y6p5oj2u9O/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -911,10 +911,25 @@ let originalCreatedAt = null;
 //                     OFFLINE-FIRST STORAGE
 // ===================================================================
 const OFFLINE_DB_NAME = 'festivalOfflineDB';
-const OFFLINE_DB_VERSION = 4;
+const OFFLINE_DB_VERSION = 5;
 const OFFLINE_QUEUE_STORE = 'pendingReports';
 const OFFLINE_ATTENDANCE_STORE = 'pendingAttendance';
 const OFFLINE_MOVEMENT_STORE = 'pendingMovements';
+const OFFLINE_ACTIONS_STORE = 'pendingAppActions';
+
+function currentOfflineOwner_() {
+    const u = typeof getStoredUser === 'function' ? getStoredUser() : null;
+    return {
+        ownerId: String((u && (u.id || u.username)) || 'anon').trim(),
+        ownerUsername: String((u && u.username) || '').trim().toLowerCase()
+    };
+}
+
+function matchesOfflineOwner_(item) {
+    const owner = currentOfflineOwner_();
+    if (!item || !item.ownerId) return true;
+    return String(item.ownerId).trim() === owner.ownerId;
+}
 
 function openOfflineDB() {
     return new Promise((resolve, reject) => {
@@ -931,10 +946,86 @@ function openOfflineDB() {
             if (!db.objectStoreNames.contains(OFFLINE_MOVEMENT_STORE)) {
                 db.createObjectStore(OFFLINE_MOVEMENT_STORE, { keyPath: 'localId' });
             }
+            if (!db.objectStoreNames.contains(OFFLINE_ACTIONS_STORE)) {
+                const store = db.createObjectStore(OFFLINE_ACTIONS_STORE, { keyPath: 'localId' });
+                store.createIndex('ownerId', 'ownerId', { unique: false });
+            }
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
     });
+}
+
+async function queueAppActionOffline(action, payload, meta = {}) {
+    const db = await openOfflineDB();
+    const owner = currentOfflineOwner_();
+    const localId = `${action}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(OFFLINE_ACTIONS_STORE, 'readwrite');
+        tx.objectStore(OFFLINE_ACTIONS_STORE).put({
+            localId,
+            action,
+            payload,
+            summary: meta.summary || action,
+            ownerId: owner.ownerId,
+            ownerUsername: owner.ownerUsername,
+            createdAt: Date.now()
+        });
+        tx.oncomplete = () => {
+            db.close();
+            resolve(localId);
+            if (meta.registerSync !== false) registerBackgroundSync();
+            updateOfflineStatus();
+        };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+}
+
+async function getPendingAppActions(allOwners = false) {
+    const db = await openOfflineDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(OFFLINE_ACTIONS_STORE, 'readonly');
+        const req = tx.objectStore(OFFLINE_ACTIONS_STORE).getAll();
+        req.onsuccess = () => {
+            db.close();
+            const rows = req.result || [];
+            resolve(allOwners ? rows : rows.filter(matchesOfflineOwner_));
+        };
+        req.onerror = () => { db.close(); reject(req.error); };
+    });
+}
+
+async function removePendingAppAction(localId) {
+    const db = await openOfflineDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(OFFLINE_ACTIONS_STORE, 'readwrite');
+        tx.objectStore(OFFLINE_ACTIONS_STORE).delete(localId);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+}
+
+async function syncPendingAppActions() {
+    if (!navigator.onLine) return;
+    let pending = [];
+    try { pending = await getPendingAppActions(false); } catch (e) { return; }
+    let syncedAny = false;
+    for (const item of pending) {
+        try {
+            const result = await apiPost(item.action, item.payload);
+            if (!result || result.status !== 'success') throw new Error(result?.message || 'فشل المزامنة');
+            await removePendingAppAction(item.localId);
+            syncedAny = true;
+        } catch (error) {
+            if (error?.code === 'unauthorized') return;
+            console.warn('App action offline sync stopped:', error);
+            break;
+        }
+    }
+    if (syncedAny) {
+        window.dispatchEvent(new CustomEvent('appActionsSynced'));
+    }
+    updateOfflineStatus();
 }
 
 async function queueReportOffline(reportData, options = {}) {
@@ -942,9 +1033,12 @@ async function queueReportOffline(reportData, options = {}) {
     const localId = `${reportData.id}_${Date.now()}`;
     return new Promise((resolve, reject) => {
         const tx = db.transaction(OFFLINE_QUEUE_STORE, 'readwrite');
+        const owner = currentOfflineOwner_();
         tx.objectStore(OFFLINE_QUEUE_STORE).put({
             localId,
             reportData,
+            ownerId: owner.ownerId,
+            ownerUsername: owner.ownerUsername,
             createdAt: Date.now()
         });
         tx.oncomplete = () => {
@@ -991,7 +1085,7 @@ async function getPendingReports() {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(OFFLINE_QUEUE_STORE, 'readonly');
         const req = tx.objectStore(OFFLINE_QUEUE_STORE).getAll();
-        req.onsuccess = () => { db.close(); resolve(req.result || []); };
+        req.onsuccess = () => { db.close(); resolve((req.result || []).filter(matchesOfflineOwner_)); };
         req.onerror = () => { db.close(); reject(req.error); };
     });
 }
@@ -1039,9 +1133,12 @@ async function queueAttendanceOffline(payload) {
     const db = await openOfflineDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(OFFLINE_ATTENDANCE_STORE, 'readwrite');
+        const owner = currentOfflineOwner_();
         tx.objectStore(OFFLINE_ATTENDANCE_STORE).put({
             localId: `attendance_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             payload,
+            ownerId: owner.ownerId,
+            ownerUsername: owner.ownerUsername,
             createdAt: Date.now()
         });
         tx.oncomplete = () => { db.close(); resolve(); registerBackgroundSync(); };
@@ -1054,7 +1151,7 @@ async function getPendingAttendance() {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(OFFLINE_ATTENDANCE_STORE, 'readonly');
         const req = tx.objectStore(OFFLINE_ATTENDANCE_STORE).getAll();
-        req.onsuccess = () => { db.close(); resolve(req.result || []); };
+        req.onsuccess = () => { db.close(); resolve((req.result || []).filter(matchesOfflineOwner_)); };
         req.onerror = () => { db.close(); reject(req.error); };
     });
 }
@@ -1098,9 +1195,13 @@ async function queueMovementOffline(payload) {
     const db = await openOfflineDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(OFFLINE_MOVEMENT_STORE, 'readwrite');
+        const owner = currentOfflineOwner_();
         tx.objectStore(OFFLINE_MOVEMENT_STORE).put({
             localId: `movement_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,
-            payload, createdAt: Date.now()
+            payload,
+            ownerId: owner.ownerId,
+            ownerUsername: owner.ownerUsername,
+            createdAt: Date.now()
         });
         tx.oncomplete = () => { db.close(); resolve(); registerBackgroundSync(); };
         tx.onerror = () => { db.close(); reject(tx.error); };
@@ -1111,7 +1212,7 @@ async function getPendingMovements() {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(OFFLINE_MOVEMENT_STORE, 'readonly');
         const req = tx.objectStore(OFFLINE_MOVEMENT_STORE).getAll();
-        req.onsuccess = () => { db.close(); resolve(req.result || []); };
+        req.onsuccess = () => { db.close(); resolve((req.result || []).filter(matchesOfflineOwner_)); };
         req.onerror = () => { db.close(); reject(req.error); };
     });
 }
@@ -1144,8 +1245,8 @@ async function updateOfflineStatus() {
     if (!el) return;
     let pendingCount = 0;
     try {
-        const [reportsPending, attendancePending, movementsPending] = await Promise.all([getPendingReports(), getPendingAttendance(), getPendingMovements()]);
-        pendingCount = reportsPending.length + attendancePending.length + movementsPending.length;
+        const [reportsPending, attendancePending, movementsPending, actionsPending] = await Promise.all([getPendingReports(), getPendingAttendance(), getPendingMovements(), getPendingAppActions()]);
+        pendingCount = reportsPending.length + attendancePending.length + movementsPending.length + actionsPending.length;
     } catch (e) {}
     const badge = document.getElementById('syncPendingBadge');
     if (badge) {
@@ -1179,7 +1280,7 @@ async function updateOfflineStatus() {
 // ===================================================================
 //  نافذة تفاصيل المزامنة المعلّقة (#6) — قائمة العناصر + مزامنة يدوية
 // ===================================================================
-const SYNC_TYPE_LABELS = { reports: 'تقرير مبيعات', attendance: 'تسجيل دوام', movements: 'حركة سحب / مرتجع' };
+const SYNC_TYPE_LABELS = { reports: 'تقرير مبيعات', attendance: 'تسجيل دوام', movements: 'حركة سحب / مرتجع', actions: 'عملية معلقة' };
 
 async function openSyncDetails() {
     const modalEl = document.getElementById('syncDetailsModal');
@@ -1207,13 +1308,14 @@ async function renderSyncList() {
     if (!container) return;
     let items = [];
     try {
-        const [reports, attendance, movements] = await Promise.all([
-            getPendingReports(), getPendingAttendance(), getPendingMovements()
+        const [reports, attendance, movements, actions] = await Promise.all([
+            getPendingReports(), getPendingAttendance(), getPendingMovements(), getPendingAppActions()
         ]);
         items = [
             ...reports.map(it => ({ led: it, store: 'reports', label: SYNC_TYPE_LABELS.reports, summary: (it.reportData && (it.reportData.campaign || it.reportData.market)) ? [it.reportData.campaign, it.reportData.market].filter(Boolean).join(' - ') : 'تقرير' })),
             ...attendance.map(it => ({ led: it, store: 'attendance', label: SYNC_TYPE_LABELS.attendance, summary: (it.payload && it.payload.status) || 'دوام' })),
-            ...movements.map(it => ({ led: it, store: 'movements', label: SYNC_TYPE_LABELS.movements, summary: 'حركة مواد' }))
+            ...movements.map(it => ({ led: it, store: 'movements', label: SYNC_TYPE_LABELS.movements, summary: 'حركة مواد' })),
+            ...actions.map(it => ({ led: it, store: 'actions', label: SYNC_TYPE_LABELS.actions, summary: it.summary || it.action || 'عملية' }))
         ];
     } catch (e) { items = []; }
     items.sort((a, b) => (a.led.createdAt || 0) - (b.led.createdAt || 0));
@@ -1237,7 +1339,8 @@ async function renderSyncList() {
             try {
                 if (store === 'reports') await removePendingReport(id);
                 else if (store === 'attendance') await removePendingAttendance(id);
-                else await removePendingMovement(id);
+                else if (store === 'movements') await removePendingMovement(id);
+                else await removePendingAppAction(id);
             } catch (e) {}
             renderSyncList();
             updateOfflineStatus();
@@ -1245,11 +1348,11 @@ async function renderSyncList() {
     });
 }
 
-window.addEventListener('online', () => { updateOfflineStatus(); syncPendingReports(); syncPendingAttendance(); syncPendingMovements(); });
+window.addEventListener('online', () => { updateOfflineStatus(); syncPendingReports(); syncPendingAttendance(); syncPendingMovements(); syncPendingAppActions(); });
 window.addEventListener('offline', updateOfflineStatus);
 navigator.serviceWorker?.addEventListener?.('message', (event) => {
     if (event.data && event.data.type === 'SYNC_PENDING') {
-        syncPendingReports(); syncPendingAttendance(); syncPendingMovements();
+        syncPendingReports(); syncPendingAttendance(); syncPendingMovements(); syncPendingAppActions();
     }
 });
 // V42: تسجيل مزامنة الخلفية عند وجود عناصر معلقة (يفضّل على الانتظار للـ setInterval).
@@ -1264,10 +1367,11 @@ let pendingSyncTimer = null;
 async function runPendingSyncIfNeeded() {
     if (!navigator.onLine) return;
     try {
-        const [reportsPending, attendancePending, movementsPending] = await Promise.all([getPendingReports(), getPendingAttendance(), getPendingMovements()]);
+        const [reportsPending, attendancePending, movementsPending, actionsPending] = await Promise.all([getPendingReports(), getPendingAttendance(), getPendingMovements(), getPendingAppActions()]);
         if (reportsPending.length) await syncPendingReports();
         if (attendancePending.length) await syncPendingAttendance();
         if (movementsPending.length) await syncPendingMovements();
+        if (actionsPending.length) await syncPendingAppActions();
     } catch (e) {
         console.warn('Pending sync check skipped:', e);
     }
@@ -1283,6 +1387,7 @@ document.addEventListener('DOMContentLoaded', () => {
         syncPendingReports();
         syncPendingAttendance();
         syncPendingMovements();
+        syncPendingAppActions();
     };
     // مزامنة الطوابير ليست جزءاً من عرض الصفحة؛ اترك المتصفح يرسم الواجهة أولاً.
     if ('requestIdleCallback' in window) requestIdleCallback(runIdleSync, { timeout: 5000 });

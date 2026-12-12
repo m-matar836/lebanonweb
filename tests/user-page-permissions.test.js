@@ -209,7 +209,7 @@ test('refresh route handling preserves deep-link query parameters and prevents l
   assert.match(html, /id="app-shell" class="d-none" hidden/);
   assert.match(html, /has-stored-session/);
   assert.match(fs.readFileSync(path.join(root, 'style.css'), 'utf8'), /html\.has-stored-session #view-login/);
-  assert.match(sw, /festival-app-v121-nonblocking-navigation-route-refresh-throttle/);
+  assert.match(sw, /festival-app-v123-notifications-read-fix/);
 });
 
 test('admin permissions page is routed, loaded and added to the service-worker shell', () => {
@@ -222,5 +222,5 @@ test('admin permissions page is routed, loaded and added to the service-worker s
   assert.match(ui, /saveUserPagePermissions/);
   assert.match(ui, /resetUserPagePermissions/);
   assert.match(sw, /page-permissions\.js/);
-  assert.match(sw, /festival-app-v121-nonblocking-navigation-route-refresh-throttle/);
+  assert.match(sw, /festival-app-v123-notifications-read-fix/);
 });

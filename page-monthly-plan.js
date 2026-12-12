@@ -538,17 +538,27 @@ async function handleMonthlyPlanPage() {
 
         const items = activeRows.map(readRow);
 
+        const planPayload = { monthKey: mKey, coordinator: coord, items };
+        if (!navigator.onLine && typeof queueAppActionOffline === 'function') {
+            await queueAppActionOffline('saveMonthlyPlan', planPayload, { summary: `خطة ${mKey} — ${coord}` });
+            try {
+                const mpCacheKey = typeof ownerScopedKey === 'function' ? ownerScopedKey(`monthlyPlan_${mKey}_${coord}`) : `monthlyPlan_${mKey}_${coord}`;
+                localStorage.setItem(mpCacheKey, JSON.stringify({ status: 'success', monthKey: mKey, coordinator: coord, items: planPayload.items, offlinePending: true }));
+            } catch (eMpCache) {}
+            planDirty = false;
+            activeMonthKey = mKey;
+            activeCoordinator = coord;
+            if (statusMsg) statusMsg.textContent = `محفوظ محلياً بانتظار الإنترنت (${mKey} — ${coord}).`;
+            notify('🔴 بدون إنترنت — تم حفظ الخطة الشهرية محلياً وستُزامن تلقائياً عند عودة الاتصال.');
+            return;
+        }
         setPlanBusy(true);
         if (statusMsg) {
             statusMsg.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> جاري حفظ الخطة...';
         }
 
         try {
-            const res = await apiPost('saveMonthlyPlan', {
-                monthKey: mKey,
-                coordinator: coord,
-                items
-            });
+            const res = await apiPost('saveMonthlyPlan', planPayload);
             if (!res || res.status !== 'success') throw new Error(res?.message || 'تعذر الحفظ');
 
             planDirty = false;
