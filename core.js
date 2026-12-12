@@ -67,7 +67,7 @@ function recordLoginSession(userName) {
 // ===================================================================
 //                     SESSION TIMEOUT
 // ===================================================================
-const SESSION_TIMEOUT_MS = 8 * 60 * 60 * 1000;
+const SESSION_TIMEOUT_MS = 0; // 0 = لا انتهاء تلقائي للجلسة (الخروج يدوي فقط)
 const SESSION_WARNING_MS = 10 * 60 * 1000;
 let sessionTimer = null;
 let sessionWarningTimer = null;
@@ -92,27 +92,10 @@ function setRememberedSession(on) {
 function startSessionTimeout() {
     clearTimeout(sessionTimer);
     clearTimeout(sessionWarningTimer);
-    const userRaw = localStorage.getItem('currentUser') || sessionStorage.getItem('currentUser');
-    if (!userRaw) return;
-    if (isRememberedSession()) return;
-    const loginTime = Number(localStorage.getItem('loginTimestamp') || sessionStorage.getItem('loginTimestamp'));
-    if (!loginTime) {
-        const now = Date.now();
-        if (localStorage.getItem('currentUser')) localStorage.setItem('loginTimestamp', now);
-        else sessionStorage.setItem('loginTimestamp', now);
-        startSessionTimeout();
-        return;
-    }
-    const elapsed = Date.now() - loginTime;
-    const remaining = SESSION_TIMEOUT_MS - elapsed;
-    if (remaining <= 0) { forceLogout('انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.'); return; }
-    const warningAt = remaining - SESSION_WARNING_MS;
-    if (warningAt > 0) {
-        sessionWarningTimer = setTimeout(() => showSessionWarning(SESSION_WARNING_MS), warningAt);
-    } else if (remaining > 0) {
-        showSessionWarning(remaining);
-    }
-    sessionTimer = setTimeout(() => forceLogout('انتهت صلاحية الجلسة.'), remaining);
+    const existingBanner = document.querySelector('.session-timeout-banner');
+    if (existingBanner) existingBanner.remove();
+    // الجلسة لا تنتهي تلقائياً بانتهاء الوقت (إلا عند الضغط الصريح على تسجيل الخروج).
+    return;
 }
 
 function showSessionWarning(durationMs) {
@@ -168,7 +151,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzOBccUa_5eUuPGBh_9N_M_Gk1N4kdsMMY8xH4EA8iMc8rSbWL4hEhGm4Y6p5oj2u9O/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwMv0BIjvshj6qwtRmGvPhuoqjj5da2BeYTBnFfAexOW08vFYWISoF1J_ShzGCQfiel/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -337,21 +320,8 @@ function clearCsrfToken() {
 
 let authExpiryHandled = false;
 async function handleAuthExpired() {
-    if (authExpiryHandled) return;
-    authExpiryHandled = true;
-    clearAppToken();
-    if (typeof clearCsrfToken === 'function') clearCsrfToken();
-    localStorage.removeItem('currentUser');
-    sessionStorage.removeItem('currentUser');
-    localStorage.removeItem('loginTimestamp');
-    sessionStorage.removeItem('loginTimestamp');
-    invalidateSmartCaches();
-    Object.keys(viewMounted).forEach(k => delete viewMounted[k]);
-    currentRoute = null;
-    // V70: نفس الشيء عند التبديل بين المستخدمين.
-    invalidateReportsCache();
-    navigateTo('login');
-    await activateRoute();
+    // عدم إنهاء الجلسة تلقائياً بسبب انتهاء الصلاحية؛ تبقى الجلسة مفتوحة حتى يسجّل المستخدم الخروج يدوياً.
+    return;
 }
 
 function detectAuthFailure(res) {
@@ -1528,6 +1498,9 @@ function ensurePagePermissionsFresh(user) {
     }).catch(err => {
         // عند انتهاء الجلسة يجب أن تبقى بيانات الدخول ممسوحة؛ لا نُحيي مستخدماً قديماً.
         const latest = getStoredUser();
+        if (!latest || authExpiryHandled || err?.code === 'unauthorized') {
+            if (typeof clearCsrfToken === 'function') clearCsrfToken();
+        }
         if (!latest || authExpiryHandled || err?.code === 'unauthorized') return null;
         // توافق رجعي في حال تعطل خدمة الصلاحيات فقط، مع الاحتفاظ بسلوك الدور الأصلي.
         if (!Array.isArray(latest.allowedPages)) latest.allowedPages = defaultClientPagesForUser(latest);
@@ -1699,6 +1672,7 @@ let lastActivatedRouteKey = '';
 function replaceRouteHash(route) {
     // احتفظ بمعاملات المسار (مثل reportId وedit) طالما بقي المسار نفسه.
     if (routeFromHash() === route) return;
+    // عند تغيير المسار فقط نعيد كتابة الـ hash بدون إسقاط pathname/search.
     const nextHash = '#/' + route;
     try {
         const nextUrl = location.pathname + location.search + nextHash;

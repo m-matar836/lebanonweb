@@ -274,7 +274,7 @@ const buildPaymentMethodOptions = (selected = '') => {
     form.style.display = 'block';
     setupLocationAddButtons(DB);
 
-    const reportForm = document.getElementById('reportForm'), governorateSelect = document.getElementById('governorate'), regionSelect = document.getElementById('region'), marketSelect = document.getElementById('market_name'), campaignSelect = document.getElementById('campaign'), salesTableBody = document.getElementById('sales-table-body'), salesCard = document.getElementById('salesCard'), expensesTableBody = document.getElementById('expenses-table-body'), addSaleRowBtn = document.getElementById('add-sale-row'), addExpenseRowBtn = document.getElementById('add-expense-row'), mainSubmitBtn = document.querySelector('.main-submit-btn'), supervisorInput = document.getElementById('supervisor'), submitAndAddAnotherBtn = document.getElementById('submitAndAddAnotherBtn');
+    const reportForm = document.getElementById('reportForm'), governorateSelect = document.getElementById('governorate'), regionSelect = document.getElementById('region'), marketSelect = document.getElementById('market_name'), campaignSelect = document.getElementById('campaign'), salesTableBody = document.getElementById('sales-table-body'), salesCard = document.getElementById('salesCard'), expensesTableBody = document.getElementById('expenses-table-body'), addSaleRowBtn = document.getElementById('add-sale-row'), addExpenseRowBtn = document.getElementById('add-expense-row'), mainSubmitBtn = document.getElementById('mainReportSubmitBtn') || document.querySelector('.main-submit-btn'), supervisorInput = document.getElementById('supervisor'), submitAndAddAnotherBtn = document.getElementById('submitAndAddAnotherBtn');
     const competitorSalesCard = document.getElementById('competitorSalesCard'), competitorSalesTableBody = document.getElementById('competitor-sales-table-body'), addCompetitorSaleRowBtn = document.getElementById('add-competitor-sale-row'), competitorProductModal = new bootstrap.Modal(document.getElementById('competitorProductSelectionModal')), competitorProductSearchInput = document.getElementById('competitorProductSearchInput'), competitorProductSelectionTbody = document.querySelector('#competitorProductSelectionTable tbody'), addSelectedCompetitorProductsBtn = document.getElementById('addSelectedCompetitorProductsBtn');
     const productModal = new bootstrap.Modal(document.getElementById('productSelectionModal'));
     const productSearchInput = document.getElementById('productSearchInput');
@@ -1904,6 +1904,17 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
     competitorProductSearchInput?.addEventListener('input', () => { const q=competitorProductSearchInput.value.toLowerCase().trim(); competitorProductSelectionTbody.querySelectorAll('tr').forEach(r => r.style.display=r.cells[1].textContent.toLowerCase().includes(q)?'':'none'); });
     addSelectedCompetitorProductsBtn?.addEventListener('click', () => { competitorProductSelectionTbody.querySelectorAll('.competitor-product-select-check:checked').forEach(c => createCompetitorSaleRow({product:c.value})); competitorProductModal.hide(); isFormDirty=true; saveFormState(); });
     
+    const syncEditSubmitButton = (labelHtml, isDisabled = false) => {
+        const btn = document.getElementById('mainReportSubmitBtn') || mainSubmitBtn;
+        if (!btn) return;
+        btn.style.display = 'inline-block';
+        btn.style.visibility = 'visible';
+        btn.style.opacity = '1';
+        btn.classList.remove('d-none');
+        btn.disabled = Boolean(isDisabled);
+        if (labelHtml) btn.innerHTML = labelHtml;
+    };
+
     const initEditMode = (report) => {
         populateSelect(governorateSelect, [...new Set(DB.locations.map(l => l.gov))], report.governorate);
         populateSelect(regionSelect, [...new Set(DB.locations.filter(l => l.gov === report.governorate).map(l => l.region))], report.region);
@@ -1945,8 +1956,8 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
         expensesTableBody.innerHTML = '';
         if (report.expenses) report.expenses.forEach(createExpenseRow);
         updateSaleTotals();
-        mainSubmitBtn.innerHTML = '<i class="fa-solid fa-save"></i> تحديث التقرير';
-        submitAndAddAnotherBtn.style.display = 'none';
+        syncEditSubmitButton('<i class="fa-solid fa-save"></i> تحديث التقرير', false);
+        if (submitAndAddAnotherBtn) submitAndAddAnotherBtn.style.display = 'none';
         setTimeout(() => { isFormDirty = false; }, 200);
     };
 
@@ -2010,7 +2021,7 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
             initEditMode(reportFromState);
             sessionStorage.removeItem(reportToEditKey());
         }
-        mainSubmitBtn.disabled = true;
+        syncEditSubmitButton('<i class="fa-solid fa-save"></i> تحديث التقرير', true);
         document.getElementById('edit-loading')?.remove();
         mainContainer.insertAdjacentHTML('afterbegin', `<div class="alert alert-info text-center p-3" id="edit-loading"><i class="fa-solid fa-spinner fa-spin"></i> مزامنة أحدث بيانات التقرير...</div>`);
         (async () => {
@@ -2020,11 +2031,11 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
                 document.getElementById('edit-loading')?.remove();
                 if (result.status === 'success') {
                     initEditMode(result.report);
-                    mainSubmitBtn.disabled = false;
+                    syncEditSubmitButton('<i class="fa-solid fa-save"></i> تحديث التقرير', false);
                 } else throw new Error(result.message);
             } catch (error) {
                 document.getElementById('edit-loading')?.remove();
-                mainSubmitBtn.disabled = false;
+                syncEditSubmitButton('<i class="fa-solid fa-save"></i> تحديث التقرير', false);
                 if (!reportFromState || reportFromState.id != id) alert(`خطأ في تحميل بيانات التعديل: ${error.message}`);
             }
         })();

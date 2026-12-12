@@ -372,7 +372,7 @@ function getEmployeeByIdOrUsername_(value) {
 // المسار السريع لم يتغير — الكاش أولاً، ولا تُقرأ الخصائص إلا عند غياب الكاش.
 // ---------------------------------------------------------------
 const PERSISTENT_SESSION_PREFIX_ = 'psess_';
-const PERSISTENT_SESSION_MS_ = 365 * 24 * 60 * 60 * 1000;
+const PERSISTENT_SESSION_MS_ = 100 * 365 * 24 * 60 * 60 * 1000;
 const PERSISTENT_SESSION_SLIDE_AFTER_MS_ = 12 * 60 * 60 * 1000;
 const PERSISTENT_SESSION_MAX_ = 1200;
 const PERSISTENT_SESSION_PURGE_KEY_ = 'psessPurgeMs';
@@ -475,9 +475,9 @@ function authenticateRequest_(token) {
     const rec = readPersistentSession_(t);
     if (!rec) throw unauthorizedError_('انتهت الجلسة أو غير صالحة — سجّل الدخول مجدداً');
     const now = Date.now();
-    if (Number(rec.e) < now) {
-      try { PropertiesService.getScriptProperties().deleteProperty(PERSISTENT_SESSION_PREFIX_ + t); } catch (e) {}
-      throw unauthorizedError_('انتهت مدة الجلسة — سجّل الدخول مجدداً');
+    if (!rec.e || Number(rec.e) < now + (30 * 24 * 60 * 60 * 1000)) {
+      rec.e = now + PERSISTENT_SESSION_MS_;
+      writePersistentSession_(t, rec);
     }
     // تمديد منزلق: كل استخدام يجدد السنة، بكتابة واحدة على الأكثر كل 12 ساعة.
     if (Number(rec.e) - now < PERSISTENT_SESSION_MS_ - PERSISTENT_SESSION_SLIDE_AFTER_MS_) {
@@ -488,9 +488,9 @@ function authenticateRequest_(token) {
     entry = rec.u + '|' + rec.e;
   }
   const parts = String(entry).split('|');
-  if (Number(parts[1]) < Date.now()) {
-    try { SESSION_STORE_.remove(SESSION_CACHE_PREFIX_ + t); } catch (e) {}
-    throw unauthorizedError_('انتهت مدة الجلسة — سجّل الدخول مجدداً');
+  if (!Number(parts[1]) || Number(parts[1]) < Date.now() + (30 * 24 * 60 * 60 * 1000)) {
+    const refreshedExp = Date.now() + PERSISTENT_SESSION_MS_;
+    warmSessionCache_(t, parts[0], refreshedExp, '');
   }
   const emp = getEmployeeByIdOrUsername_(parts[0]);
   if (!emp) throw unauthorizedError_('الحساب غير موجود');
