@@ -151,7 +151,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwMv0BIjvshj6qwtRmGvPhuoqjj5da2BeYTBnFfAexOW08vFYWISoF1J_ShzGCQfiel/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxdGoYC_9KLdIffoWeqQx4WVit6NjRxfa0kntgw3iqJP2rrWoeLb1KtN_rzIoMi-dd_/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1541,6 +1541,18 @@ document.addEventListener('click', event => {
     navigateTo(link.dataset.route);
 }, true);
 
+// تهيئة استباقية خفيفة عند تمرير المؤشر أو لمس تبويب لتسريع الفتح الفوري
+['pointerenter', 'touchstart'].forEach(evtName => {
+    document.addEventListener(evtName, event => {
+        const link = event.target && event.target.closest ? event.target.closest('a[data-route]') : null;
+        const r = link && link.dataset ? link.dataset.route : '';
+        if (!r || r === currentRoute || viewMounted[r] || !viewActivators[r]) return;
+        const user = getStoredUser();
+        if (!user || !userCanAccessAppPage(user, r)) return;
+        runActivator(r);
+    }, { capture: true, passive: true });
+});
+
 // الشاشة الرئيسية المناسبة حسب الصفحات المسموحة فعلياً.
 function homeRouteForUser(user) {
     const preferred = isPromoterAccount(user) ? ['attendance','salary','reports'] : ['reports','dashboard','attendance','salary','expenses','history','movement','monthly-plan','ads'];
@@ -1566,10 +1578,11 @@ const viewActivationPromises = Object.create(null);
 // آخر مرة سُمح فيها بتحديث بيانات كل شاشة عند العودة إليها.
 // التنقل نفسه يبقى فورياً؛ لا نطلب الشبكة إلا بعد انتهاء فترة التهدئة.
 const routeRefreshCooldownMs = {
-    dashboard: 120000, 'exec-report': 120000, 'report-center': 120000,
-    history: 90000, movement: 60000, attendance: 60000,
-    expenses: 60000, 'monthly-plan': 90000, 'page-permissions': 120000,
-    salary: 60000, ads: 60000, notifications: 30000, reports: 60000
+    // تهدئة أقصر = تنقّل أخف. الشاشة تُعرض فوراً؛ الجلب بالخلفية عند الحاجة فقط.
+    dashboard: 45000, 'exec-report': 60000, 'report-center': 60000,
+    history: 30000, movement: 25000, attendance: 25000,
+    expenses: 25000, 'monthly-plan': 40000, 'page-permissions': 60000,
+    salary: 25000, ads: 30000, notifications: 15000, reports: 20000
 };
 const routeDataRefreshAt = Object.create(null);
 function runActivator(route) {
@@ -1578,28 +1591,41 @@ function runActivator(route) {
     // امنع تشغيل تهيئة الشاشة أو spaViewRevisited عدة مرات بالتوازي.
     if (viewActivationPromises[route]) return viewActivationPromises[route];
     const mounted = !!viewMounted[route];
-    const task = Promise.resolve().then(() => {
-        if (mounted) {
-            const now = Date.now();
-            const cooldown = Number(routeRefreshCooldownMs[route]) || 60000;
-            const previousRefresh = Number(routeDataRefreshAt[route]) || 0;
-            const allowRefresh = !previousRefresh || (now - previousRefresh >= cooldown);
-            if (allowRefresh) routeDataRefreshAt[route] = now;
-            window.dispatchEvent(new CustomEvent('spaViewRevisited', {
-                detail: { route, allowRefresh, cooldownMs: cooldown, lastRefreshAt: previousRefresh }
-            }));
-            return;
-        }
-        viewMounted[route] = true;
-        routeDataRefreshAt[route] = Date.now();
-        return fn();
-    }).catch(error => {
-        console.error('Page activation failed:', route, error);
-        const viewId = SPA_ROUTES[route];
-        const view = viewId && document.getElementById(viewId);
-        const status = view && view.querySelector('[data-page-load-error]');
-        if (status) status.textContent = error?.message || 'تعذر تحميل الصفحة. حاول تحديثها.';
-    }).finally(() => { delete viewActivationPromises[route]; });
+    const task = new Promise((resolve) => {
+        // أجّل العمل الثقيل لإطار الرسم التالي حتى يظهر التبويب فوراً بدون تأخير محسوس.
+        const start = () => {
+            Promise.resolve().then(async () => {
+                try {
+                    if (mounted) {
+                        const now = Date.now();
+                        const cooldown = Number(routeRefreshCooldownMs[route]) || 30000;
+                        const previousRefresh = Number(routeDataRefreshAt[route]) || 0;
+                        const allowRefresh = !previousRefresh || (now - previousRefresh >= cooldown);
+                        if (allowRefresh) routeDataRefreshAt[route] = now;
+                        // لا تنتظر معالجات الصفحات — التنقل يجب أن يبقى فورياً
+                        window.dispatchEvent(new CustomEvent('spaViewRevisited', {
+                            detail: { route, allowRefresh, cooldownMs: cooldown, lastRefreshAt: previousRefresh }
+                        }));
+                        return;
+                    }
+                    viewMounted[route] = true;
+                    routeDataRefreshAt[route] = Date.now();
+                    await fn();
+                } catch (error) {
+                    console.error('Page activation failed:', route, error);
+                    const viewId = SPA_ROUTES[route];
+                    const view = viewId && document.getElementById(viewId);
+                    const status = view && view.querySelector('[data-page-load-error]');
+                    if (status) status.textContent = error?.message || 'تعذر تحميل الصفحة. حاول تحديثها.';
+                } finally {
+                    delete viewActivationPromises[route];
+                    resolve();
+                }
+            });
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(start);
+        else setTimeout(start, 0);
+    });
     viewActivationPromises[route] = task;
     return task;
 }

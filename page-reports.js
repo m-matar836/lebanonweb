@@ -1718,10 +1718,33 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
 
             spawnConfetti();
 
+            const wasEdit = !!editId;
+            // بعد نجاح التعديل: أعد أزرار الإرسال العادية واخرج من وضع التعديل فوراً
+            if (wasEdit) {
+                try {
+                    editId = '';
+                    window.__spaPendingEditId = null;
+                    sessionStorage.removeItem(reportToEditKey());
+                    syncEditSubmitButton('<i class="fa-solid fa-paper-plane"></i> إرسال التقرير', false);
+                    if (submitAndAddAnotherBtn) {
+                        submitAndAddAnotherBtn.style.display = '';
+                        submitAndAddAnotherBtn.disabled = false;
+                    }
+                } catch (eEditUi) { console.warn(eEditUi); }
+                try {
+                    if (typeof refreshAppCache === 'function') {
+                        refreshAppCache({ silent: true, refreshReports: true }).catch(err => console.warn('cache refresh after edit:', err));
+                    } else {
+                        invalidateReportsCache();
+                        window.dispatchEvent(new CustomEvent('reportsCacheInvalidated'));
+                    }
+                } catch (eCache) { console.warn(eCache); }
+            }
+
             if (addAnother) {
-                showToast('تم حفظ التقرير السابق بنجاح.');
+                showToast(wasEdit ? 'تم تحديث التقرير بنجاح.' : 'تم حفظ التقرير السابق بنجاح.');
             } else {
-                if (!editId) {
+                if (!wasEdit) {
                     setSelectedPromoters([]);
                     if (promotersSelectionTbody) {
                         promotersSelectionTbody.querySelectorAll('.promoter-checkbox').forEach(cb => {
@@ -1729,10 +1752,10 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
                         });
                     }
                 }
-                document.querySelector('#successModal .fs-5').textContent = 'تم حفظ التقرير بنجاح!';
+                document.querySelector('#successModal .fs-5').textContent = wasEdit ? 'تم تحديث التقرير بنجاح!' : 'تم حفظ التقرير بنجاح!';
                 document.getElementById('success-spinner').style.display = 'none';
                 viewReportBtn.href = '#/history';
-                sessionStorage.setItem('spaScrollReportId', String(result.reportId));
+                sessionStorage.setItem('spaScrollReportId', String(result.reportId || result.id || ''));
                 viewReportBtn.classList.remove('disabled');
             }
         } catch (error) {
@@ -2386,8 +2409,16 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
         if (editId) {
             // الخروج من وضع التعديل لتصبح الشاشة جاهزة لتقرير جديد — دون إعادة تحميل الصفحة.
             editId = '';
+            window.__spaPendingEditId = null;
             sessionStorage.removeItem(reportToEditKey());
         }
+        try {
+            syncEditSubmitButton('<i class="fa-solid fa-paper-plane"></i> إرسال التقرير', false);
+            if (submitAndAddAnotherBtn) {
+                submitAndAddAnotherBtn.style.display = '';
+                submitAndAddAnotherBtn.disabled = false;
+            }
+        } catch (eBtn) {}
         resetFullForm();
     });
 

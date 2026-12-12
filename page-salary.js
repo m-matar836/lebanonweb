@@ -28,6 +28,21 @@ async function handleSalaryPage() {
     const dateInput = document.getElementById('salDate');
     const employeeSelect = document.getElementById('salEmployee');
     const amountInput = document.getElementById('salAmount');
+    // عند التركيز/النقر: تحديد كامل قيمة السلفة لتسهيل التعديل السريع
+    if (amountInput && amountInput.dataset.selectAllBound !== '1') {
+        amountInput.dataset.selectAllBound = '1';
+        const selectAllAmount = () => {
+            try {
+                if (typeof amountInput.select === 'function') amountInput.select();
+                if (typeof amountInput.setSelectionRange === 'function') {
+                    const len = String(amountInput.value ?? '').length;
+                    amountInput.setSelectionRange(0, len);
+                }
+            } catch (e) {}
+        };
+        amountInput.addEventListener('focus', selectAllAmount);
+        amountInput.addEventListener('click', selectAllAmount);
+    }
     const typeSelect = document.getElementById('salType');
     const installmentsInput = document.getElementById('salInstallments');
     const installmentsWrap = document.getElementById('salInstallmentsWrap');
