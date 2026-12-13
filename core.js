@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbylwG7tt93GdtRb3AGrPjyNIRc6C4jYkdcwLTLWBlysmBC-PmMxJbfwdau19kH02iBL/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_wQw4IMR_zBuBsQIseE5q1YX-jIrlRvvtwPeCSeZRLDbGnN_vK1FSco1F0ba8_0Ht/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1420,15 +1420,22 @@ function persistCurrentUserRecord(user) {
 }
 
 let pagePermissionsRefreshPromise = null;
-function ensurePagePermissionsFresh(user) {
+// مدة قصيرة جداً حتى تُمنح/تُسحب الصلاحية فوراً بعد حفظ الأدمن
+const PAGE_PERMISSIONS_CLIENT_TTL_MS = 3000;
+
+function ensurePagePermissionsFresh(user, options) {
+    const force = !!(options && options.force);
     const fetchedAt = Number(user?.pagePermissionsFetchedAt || 0);
-    if (Array.isArray(user?.allowedPages) && Date.now() - fetchedAt < 60000) return Promise.resolve(user);
+    if (!force && Array.isArray(user?.allowedPages) && Date.now() - fetchedAt < PAGE_PERMISSIONS_CLIENT_TTL_MS) {
+        return Promise.resolve(user);
+    }
     if (pagePermissionsRefreshPromise) return pagePermissionsRefreshPromise;
     pagePermissionsRefreshPromise = apiGet('getMyPagePermissions', {}).then(result => {
         if (!result || result.status !== 'success' || !Array.isArray(result.allowedPages)) throw new Error(result?.message || 'تعذر تحميل صلاحيات الصفحات');
         const latest = getStoredUser();
         // لا نعيد كتابة جلسة قديمة إذا انتهت صلاحيتها أثناء الطلب.
         if (!latest || authExpiryHandled) return null;
+        const prevPages = Array.isArray(latest.allowedPages) ? latest.allowedPages.slice().sort().join(',') : '';
         latest.allowedPages = result.allowedPages;
         latest.pageAccess = result.pageAccess && typeof result.pageAccess === 'object' ? result.pageAccess : {};
         latest.pagePermissionsExplicit = !!result.explicit;
@@ -1440,6 +1447,9 @@ function ensurePagePermissionsFresh(user) {
         if (result.jobPosition != null) latest.jobPosition = String(result.jobPosition);
         persistCurrentUserRecord(latest);
         if (typeof syncSidebarRoutesByPermissions === 'function') syncSidebarRoutesByPermissions(latest);
+        if (typeof bindShellUserControls === 'function') {
+            try { bindShellUserControls(); } catch (e) {}
+        }
         if (typeof routeFromHash === 'function' && typeof userCanAccessAppPage === 'function') {
             const activeRoute = routeFromHash();
             if (activeRoute && activeRoute !== 'login' && !userCanAccessAppPage(latest, activeRoute)) {
@@ -1447,6 +1457,11 @@ function ensurePagePermissionsFresh(user) {
             } else if (activeRoute) {
                 applyPageAccessMode(activeRoute);
             }
+        }
+        // إذا تغيّرت الصلاحيات فعلاً أعد مزامنة الواجهة فوراً
+        const nextPages = Array.isArray(latest.allowedPages) ? latest.allowedPages.slice().sort().join(',') : '';
+        if (prevPages !== nextPages) {
+            try { window.dispatchEvent(new CustomEvent('pagePermissionsUpdated', { detail: { allowedPages: latest.allowedPages, pageAccess: latest.pageAccess } })); } catch (e) {}
         }
         return latest;
     }).catch(err => {
@@ -1456,19 +1471,42 @@ function ensurePagePermissionsFresh(user) {
             if (typeof clearCsrfToken === 'function') clearCsrfToken();
         }
         if (!latest || authExpiryHandled || err?.code === 'unauthorized') return null;
-        // توافق رجعي في حال تعطل خدمة الصلاحيات فقط، مع الاحتفاظ بسلوك الدور الأصلي.
+        // توافق رجعي في حال تعطل خدمة الصلاحيات فقط — لا نوسّع الصلاحيات إن كانت موجودة مسبقاً
         if (!Array.isArray(latest.allowedPages)) latest.allowedPages = defaultClientPagesForUser(latest);
         if (!latest.pageAccess || typeof latest.pageAccess !== 'object') {
             latest.pageAccess = Object.create(null);
             latest.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
         }
-        latest.pagePermissionsFetchedAt = Date.now();
+        // لا نحدّث fetchedAt بوقت طويل عند الفشل حتى نعيد المحاولة سريعاً
+        latest.pagePermissionsFetchedAt = Date.now() - Math.floor(PAGE_PERMISSIONS_CLIENT_TTL_MS * 0.7);
         persistCurrentUserRecord(latest);
         console.warn('Page permissions refresh:', err);
         return latest;
     }).finally(() => { pagePermissionsRefreshPromise = null; });
     return pagePermissionsRefreshPromise;
 }
+
+// مراقبة مستمرة خفيفة: عند التركيز أو كل بضع ثوانٍ تُحدَّث الصلاحيات فوراً
+(function initPagePermissionsLiveSync() {
+    let lastTick = 0;
+    const tick = (force) => {
+        const now = Date.now();
+        if (!force && now - lastTick < 2000) return;
+        lastTick = now;
+        const user = typeof getStoredUser === 'function' ? getStoredUser() : null;
+        if (!user || authExpiryHandled) return;
+        if (typeof routeFromHash === 'function' && routeFromHash() === 'login') return;
+        ensurePagePermissionsFresh(user, { force: !!force }).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') tick(true);
+    });
+    window.addEventListener('focus', () => tick(true));
+    // كل 4 ثوانٍ أثناء بقاء التبويب ظاهراً
+    setInterval(() => {
+        if (document.visibilityState === 'visible') tick(false);
+    }, 4000);
+})();
 
 function routeFromHash() {
     const h = (location.hash || '').replace(/^#\/?/, '');
@@ -1686,10 +1724,10 @@ async function activateRoute() {
 
         // تحديث الصلاحيات بالخلفية: لا نوقف التنقل بانتظار Apps Script.
     // نستخدم الصلاحيات المخزنة فوراً، ثم نراجع المسار المطلوب بعد وصول الصلاحيات الأحدث.
-    if (user && route !== 'login' && (!Array.isArray(user.allowedPages) || Date.now() - Number(user.pagePermissionsFetchedAt || 0) >= 60000)) {
+    if (user && route !== 'login' && (!Array.isArray(user.allowedPages) || Date.now() - Number(user.pagePermissionsFetchedAt || 0) >= PAGE_PERMISSIONS_CLIENT_TTL_MS)) {
         pendingPermissionRoute = route;
         if (!routePermissionGatePromise) {
-            routePermissionGatePromise = ensurePagePermissionsFresh(user).finally(() => {
+            routePermissionGatePromise = ensurePagePermissionsFresh(user, { force: false }).finally(() => {
                 const requestedRoute = pendingPermissionRoute;
                 pendingPermissionRoute = null;
                 routePermissionGatePromise = null;

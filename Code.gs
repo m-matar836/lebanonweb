@@ -3647,8 +3647,27 @@ function pageAccessConfigFromMap_(pageAccess, explicit, updatedAt) {
   };
 }
 
+function clearUserPagePermissionCache_(empOrId) {
+  const ids = [];
+  if (empOrId && typeof empOrId === 'object') {
+    ids.push(String(empOrId.id || '').trim());
+    ids.push(String(empOrId.username || '').trim());
+    ids.push(String(empOrId.id || empOrId.username || '').trim());
+  } else {
+    ids.push(String(empOrId || '').trim());
+  }
+  const seen = Object.create(null);
+  ids.forEach(id => {
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    try { cache.remove(pagePermissionCacheKey_(id)); } catch (e) {}
+    try { cache.remove(pagePermissionCacheKey_(String(id).toLowerCase())); } catch (e) {}
+  });
+}
+
 function readUserPagePermissionConfig_(emp, bypassCache) {
   const userId = String(emp && (emp.id || emp.username) || '').trim();
+  const usernameLower = String(emp && emp.username || '').trim().toLowerCase();
   const role = String(emp && (emp.systemRole || emp.role) || '').trim().toLowerCase();
   if (role === 'admin') {
     const full = Object.create(null);
@@ -3663,33 +3682,42 @@ function readUserPagePermissionConfig_(emp, bypassCache) {
     } catch (e) {}
   }
   let record = null;
+  let foundExplicitRow = false;
   const sh = pagePermissionSheet_(false);
+  // مهم: نهاية النطاق = getLastRow() وليس getLastRow()-1 حتى لا يُستثنى آخر صف محفوظ
   if (sh && sh.getLastRow() > 1) {
     const hm = pagePermissionHeaderMap_(sh);
-    const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+    const values = sh.getRange(2, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
     const idCol = hm.userId, usernameCol = hm.username;
     for (let i=0; i<values.length; i++) {
       const row = values[i];
-      const idMatch = idCol != null && String(row[idCol] || '').trim() === userId;
-      const usernameMatch = usernameCol != null && String(row[usernameCol] || '').trim().toLowerCase() === String(emp.username || '').trim().toLowerCase();
+      const rowId = idCol != null ? String(row[idCol] || '').trim() : '';
+      const rowUser = usernameCol != null ? String(row[usernameCol] || '').trim().toLowerCase() : '';
+      const idMatch = rowId && (rowId === userId || rowId === String(emp && emp.id || '').trim() || rowId.toLowerCase() === usernameLower);
+      const usernameMatch = rowUser && usernameLower && rowUser === usernameLower;
       if (idMatch || usernameMatch) {
+        foundExplicitRow = true;
         let parsed = [];
         try { parsed = JSON.parse(String(row[hm.allowedPagesJson] || '[]')); } catch (e) { parsed = []; }
+        // سجل صريح موجود في الورقة → لا نرجع أبداً إلى صلاحيات الدور الافتراضية
         const accessMap = normalizeAssignedPageAccess_(parsed, emp);
-        record = Object.keys(accessMap).length
-          ? pageAccessConfigFromMap_(accessMap, true, hm.updatedAt == null ? '' : String(row[hm.updatedAt] || ''))
-          : null;
+        record = pageAccessConfigFromMap_(accessMap, true, hm.updatedAt == null ? '' : String(row[hm.updatedAt] || ''));
         break;
       }
     }
   }
-  const result = record || pageAccessConfigFromMap_(defaultPageAccessForEmployee_(emp), false, '');
-  try { cache.put(key, JSON.stringify(result), 60); } catch (e) {}
+  // فقط عند غياب أي سجل مخصص نستخدم افتراضي الدور
+  const result = foundExplicitRow && record
+    ? record
+    : pageAccessConfigFromMap_(defaultPageAccessForEmployee_(emp), false, '');
+  // كاش قصير جداً (5 ثوانٍ) حتى تظهر منحة/سحب الصلاحية فوراً للمستخدم
+  try { cache.put(key, JSON.stringify(result), 5); } catch (e) {}
   return result;
 }
 
 function getMyPagePermissions_(emp) {
-  const config = readUserPagePermissionConfig_(emp, false);
+  // دائماً نتجاوز الكاش هنا حتى تُطبَّق تغييرات الأدمن فوراً
+  const config = readUserPagePermissionConfig_(emp, true);
   return {
     status:'success',
     allowedPages: config.allowedPages,
@@ -3714,7 +3742,8 @@ function getUserPagePermissionsAdmin_(emp) {
   const records = Object.create(null);
   if (sh && sh.getLastRow() > 1) {
     const hm = pagePermissionHeaderMap_(sh);
-    const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+    // نهاية النطاق = getLastRow() بالكامل (لا تُستثنَى آخر صف)
+    const values = sh.getRange(2, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
     values.forEach(row => {
       const id = hm.userId == null ? '' : String(row[hm.userId] || '').trim();
       const username = hm.username == null ? '' : String(row[hm.username] || '').trim().toLowerCase();
@@ -3761,24 +3790,28 @@ function saveUserPagePermissions_(payload, emp) {
     const last = sh.getLastRow();
     let rowNum = -1;
     if (last > 1) {
-      const values = sh.getRange(2,1,last-1,sh.getLastColumn()).getValues();
+      const values = sh.getRange(2, 1, last, sh.getLastColumn()).getValues();
       for (let i=0;i<values.length;i++) {
-        const idMatch = hm.userId != null && String(values[i][hm.userId] || '').trim() === String(target.id || target.username);
-        const userMatch = hm.username != null && String(values[i][hm.username] || '').trim().toLowerCase() === String(target.username || '').toLowerCase();
+        const rowId = hm.userId != null ? String(values[i][hm.userId] || '').trim() : '';
+        const rowUser = hm.username != null ? String(values[i][hm.username] || '').trim().toLowerCase() : '';
+        const targetIdStr = String(target.id || target.username || '').trim();
+        const targetUser = String(target.username || '').trim().toLowerCase();
+        const idMatch = rowId && (rowId === targetIdStr || rowId === String(target.id || '').trim());
+        const userMatch = rowUser && targetUser && rowUser === targetUser;
         if (idMatch || userMatch) { rowNum = i + 2; break; }
       }
     }
     if (rowNum < 0) rowNum = sh.getLastRow() + 1;
-    const row = new Array(sh.getLastColumn()).fill('');
+    const row = new Array(Math.max(sh.getLastColumn(), USER_PAGE_PERMISSION_HEADERS_.length)).fill('');
     row[hm.userId] = String(target.id || target.username);
     row[hm.username] = String(target.username || '');
     // نخزّن خريطة المستويات: { page: "read"|"edit" }
     row[hm.allowedPagesJson] = JSON.stringify(pageAccess);
     row[hm.updatedAt] = new Date();
     row[hm.updatedBy] = String(emp.username || emp.name || 'admin');
-    sh.getRange(rowNum,1,1,row.length).setValues([row]);
-    try { cache.remove(pagePermissionCacheKey_(target.id || target.username)); } catch (e) {}
-    return { status:'success', message:'تم حفظ صلاحيات الموظف «' + (target.name || target.username) + '».', allowedPages, pageAccess };
+    sh.getRange(rowNum, 1, 1, row.length).setValues([row]);
+    clearUserPagePermissionCache_(target);
+    return { status:'success', message:'تم حفظ صلاحيات الموظف «' + (target.name || target.username) + '» فوراً.', allowedPages, pageAccess, explicit: true };
   } finally { lock.releaseLock(); }
 }
 
@@ -3794,15 +3827,19 @@ function resetUserPagePermissions_(payload, emp) {
     const sh = pagePermissionSheet_(false);
     if (sh && sh.getLastRow() > 1) {
       const hm = pagePermissionHeaderMap_(sh);
-      const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+      const values = sh.getRange(2, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
       for (let i=values.length-1;i>=0;i--) {
-        const idMatch = hm.userId != null && String(values[i][hm.userId] || '').trim() === String(target.id || target.username);
-        const userMatch = hm.username != null && String(values[i][hm.username] || '').trim().toLowerCase() === String(target.username || '').toLowerCase();
+        const rowId = hm.userId != null ? String(values[i][hm.userId] || '').trim() : '';
+        const rowUser = hm.username != null ? String(values[i][hm.username] || '').trim().toLowerCase() : '';
+        const targetIdStr = String(target.id || target.username || '').trim();
+        const targetUser = String(target.username || '').trim().toLowerCase();
+        const idMatch = rowId && (rowId === targetIdStr || rowId === String(target.id || '').trim());
+        const userMatch = rowUser && targetUser && rowUser === targetUser;
         if (idMatch || userMatch) sh.deleteRow(i+2);
       }
     }
-    try { cache.remove(pagePermissionCacheKey_(target.id || target.username)); } catch (e) {}
-    return { status:'success', message:'تمت إعادة الموظف إلى الصلاحيات الافتراضية حسب دوره.' };
+    clearUserPagePermissionCache_(target);
+    return { status:'success', message:'تمت إعادة الموظف إلى الصلاحيات الافتراضية حسب دوره فوراً.' };
   } finally { lock.releaseLock(); }
 }
 
@@ -4046,10 +4083,11 @@ function assertPagePermissionForAction_(method, action, emp) {
   if (routes.indexOf('users') !== -1 || routes.indexOf('page-permissions') !== -1) {
     throw new Error('هذه الصفحة متاحة للإداري فقط.');
   }
-  const config = readUserPagePermissionConfig_(emp, false);
-  const access = config.pageAccess || {};
+  // تجاوز الكاش لعمليات الكتابة حتى تُسحب صلاحية التعديل فوراً بعد حفظ الأدمن
   const methodUpper = String(method || '').toUpperCase();
   const needsEdit = methodUpper === 'POST';
+  const config = readUserPagePermissionConfig_(emp, needsEdit);
+  const access = config.pageAccess || {};
   const hasAccess = routes.some(route => {
     const level = access[route] || (config.allowedPages.indexOf(route) !== -1 ? 'edit' : '');
     if (!level) return false;
@@ -4170,15 +4208,14 @@ function removeUserPagePermissionRecord_(userId, username) {
   const user = String(username || '').trim().toLowerCase();
   if (sh && sh.getLastRow() > 1) {
     const hm = pagePermissionHeaderMap_(sh);
-    const values = sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues();
+    const values = sh.getRange(2, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
     for (let i=values.length-1;i>=0;i--) {
       const idMatch = hm.userId != null && String(values[i][hm.userId] || '').trim() === id;
       const usernameMatch = hm.username != null && String(values[i][hm.username] || '').trim().toLowerCase() === user;
       if (idMatch || usernameMatch) sh.deleteRow(i+2);
     }
   }
-  try { cache.remove(pagePermissionCacheKey_(id)); } catch (e) {}
-  if (user && user !== id.toLowerCase()) { try { cache.remove(pagePermissionCacheKey_(user)); } catch (e) {} }
+  clearUserPagePermissionCache_({ id: id, username: user });
 }
 
 function deleteUser(payload) {
