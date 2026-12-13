@@ -7,16 +7,21 @@
 //                     DARK MODE
 // ===================================================================
 function initDarkMode() {
-    const toggle = document.getElementById('darkModeToggle');
-    if (!toggle) return;
+    const toggles = document.querySelectorAll('.dark-mode-toggle');
+    if (!toggles.length) return;
     const saved = localStorage.getItem('theme');
     if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
         document.documentElement.setAttribute('data-theme', 'dark');
     }
-    toggle.addEventListener('click', () => {
+    const applyToggle = () => {
         const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         document.documentElement.setAttribute('data-theme', isDark ? 'light' : 'dark');
         localStorage.setItem('theme', isDark ? 'light' : 'dark');
+    };
+    toggles.forEach((toggle) => {
+        if (toggle.dataset.themeBound === '1') return;
+        toggle.dataset.themeBound = '1';
+        toggle.addEventListener('click', applyToggle);
     });
 }
 

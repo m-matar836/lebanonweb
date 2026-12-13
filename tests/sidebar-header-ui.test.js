@@ -45,6 +45,17 @@ test('logout button always renders the Arabic label inside it', () => {
   assert.match(button[0], /<span class="logout-label">تسجيل خروج<\/span>/);
 });
 
+test('mobile user controls live inside the sidebar footer', () => {
+  assert.match(html, /id="welcomeMessageSidebar"/, 'sidebar welcome message should exist');
+  assert.match(html, /id="darkModeToggleSidebar"/, 'sidebar dark-mode toggle should exist');
+  assert.match(html, /id="logoutBtnSidebar"/, 'sidebar logout button should exist');
+  assert.match(html, /class="sidebar-user-controls d-md-none"/, 'mobile-only wrapper must use d-md-none');
+  assert.match(css, /\.app-topbar #welcomeMessage/, 'topbar welcome is hidden on mobile');
+  assert.match(css, /\.app-topbar #logoutBtn/, 'topbar logout is hidden on mobile');
+  assert.match(core, /welcomeMessageSidebar/, 'core.js must fill the sidebar welcome text');
+  assert.match(core, /logoutBtnSidebar/, 'core.js must bind the sidebar logout button');
+});
+
 test('opening and closing the sidebar is class driven and accessible', () => {
   assert.match(core, /const setSidebarOpen = \(open\) => \{/);
   assert.match(core, /appSidebar\.classList\.toggle\('open', open\)/);

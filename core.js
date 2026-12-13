@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzUh2QAeyZIDO1bvbbe7tpY2YNEofdH_umgMgHr9Pikzs9UiPfJGIGHgNOQG037suTw/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwgJnymtR7MJaKpJY2Sht9ystJ-cgWyFRobgmC3AozbOAiqkSo4rHDhF9Mb1wFHUIuU/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1527,45 +1527,55 @@ let shellControlsBound = false;
 function bindShellUserControls() {
     const user = getStoredUser();
     if (!user) return;
+    const welcomeText = `أهلاً بك، ${user.name}`;
     const welcomeEl = document.getElementById('welcomeMessage');
-    if (welcomeEl) welcomeEl.textContent = `أهلاً بك، ${user.name}`;
-    const logoutBtn = document.getElementById('logoutBtn');
-    if (logoutBtn && logoutBtn.dataset.logoutBound !== '1') {
-        logoutBtn.dataset.logoutBound = '1';
-        logoutBtn.addEventListener('click', async () => {
-            // 같은 منطق forceLogout: مسح كاش الـ API عند عامل الخدمة. يُبدأ فوراً
-            // حتى لا يتأخر إخراج المستخدم، ويُنتظر قبل التحويل لشاشة الدخول كي لا
-            // يسجّل التالي دخوله قبل اكتمال الحذف.
-            const purge = clearServiceWorkerApiCache();
-            // V67: إبطال الجلسة على الخادم أولاً ثم مسح بيئة العميل.
-            const sessionToken = getAppToken();
-            if (sessionToken) apiPost('logout', { token: sessionToken }).catch(() => {});
-            clearAppToken();
-            clearCsrfToken();
-            localStorage.removeItem('currentUser');
-            sessionStorage.removeItem('currentUser');
-            localStorage.removeItem('loginTimestamp');
-            sessionStorage.removeItem('loginTimestamp');
-            setRememberedSession(false);
-            localStorage.removeItem('appDB');
-            localStorage.removeItem('dbCacheTimestamp');
-            localStorage.removeItem(formStateKey());
-            localStorage.removeItem(ownerScopedKey('reportFormLastStateSavedAt'));
-            sessionStorage.removeItem(reportToEditKey());
-            invalidateSmartCaches();
-            // V69: حذف لافتة إشعارات الرفض عند تسجيل الخروج.
-            removeRejectedBanner();
-            // إعادة ضبط حالة الشاشات حتى تُبنى من جديد ببيانات المستخدم التالي عند الدخول.
-            Object.keys(viewMounted).forEach(k => delete viewMounted[k]);
-            currentRoute = null;
-            // V70: مسح كاش التقارير بالكامل — كان يبقى على الجهاز بعد الخروج
-            // فيقرأه المستخدم التالي قبل أن يجلب بياناته.
-            invalidateReportsCache();
-            await purge;
-            location.hash = '#/login';
-            activateRoute();
-        });
-    }
+    if (welcomeEl) welcomeEl.textContent = welcomeText;
+    // نسخة الترحيب داخل السايدبار (تظهر على الجوال فقط)
+    const welcomeSidebar = document.getElementById('welcomeMessageSidebar');
+    if (welcomeSidebar) welcomeSidebar.textContent = welcomeText;
+
+    const doLogout = async () => {
+        // 같은 منطق forceLogout: مسح كاش الـ API عند عامل الخدمة. يُبدأ فوراً
+        // حتى لا يتأخر إخراج المستخدم، ويُنتظر قبل التحويل لشاشة الدخول كي لا
+        // يسجّل التالي دخوله قبل اكتمال الحذف.
+        const purge = clearServiceWorkerApiCache();
+        // V67: إبطال الجلسة على الخادم أولاً ثم مسح بيئة العميل.
+        const sessionToken = getAppToken();
+        if (sessionToken) apiPost('logout', { token: sessionToken }).catch(() => {});
+        clearAppToken();
+        clearCsrfToken();
+        localStorage.removeItem('currentUser');
+        sessionStorage.removeItem('currentUser');
+        localStorage.removeItem('loginTimestamp');
+        sessionStorage.removeItem('loginTimestamp');
+        setRememberedSession(false);
+        localStorage.removeItem('appDB');
+        localStorage.removeItem('dbCacheTimestamp');
+        localStorage.removeItem(formStateKey());
+        localStorage.removeItem(ownerScopedKey('reportFormLastStateSavedAt'));
+        sessionStorage.removeItem(reportToEditKey());
+        invalidateSmartCaches();
+        // V69: حذف لافتة إشعارات الرفض عند تسجيل الخروج.
+        removeRejectedBanner();
+        // إعادة ضبط حالة الشاشات حتى تُبنى من جديد ببيانات المستخدم التالي عند الدخول.
+        Object.keys(viewMounted).forEach(k => delete viewMounted[k]);
+        currentRoute = null;
+        // V70: مسح كاش التقارير بالكامل — كان يبقى على الجهاز بعد الخروج
+        // فيقرأه المستخدم التالي قبل أن يجلب بياناته.
+        invalidateReportsCache();
+        await purge;
+        location.hash = '#/login';
+        activateRoute();
+    };
+
+    // ربط زر الخروج في الشريط العلوي + زر الخروج داخل السايدبار (للجوال)
+    ['logoutBtn', 'logoutBtnSidebar'].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn && btn.dataset.logoutBound !== '1') {
+            btn.dataset.logoutBound = '1';
+            btn.addEventListener('click', doLogout);
+        }
+    });
     // إظهار وإخفاء روابط التنقل في السايدبار حسب قائمة الصفحات المعتمدة للموظف.
     const role = normalizedUserRole(user);
     document.querySelectorAll('.sidebar-nav .nav-link[data-route]').forEach(link => {
