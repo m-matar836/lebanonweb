@@ -1,121 +1,7 @@
 // ===================================================================
-//   core.js - الكود المشترك بين كل صفحات الموقع (V43: تقسيم script.js لملفات أصغر لكل صفحة)
+//   core.js - الكود المشترك بين كل صفحات الموقع
+//   (دوال واجهة المستخدم نُقلت إلى core-ui.js، دوال API نُقلت إلى core-api.js)
 // ===================================================================
-
-// ===================================================================
-//                     DARK MODE
-// ===================================================================
-function initDarkMode() {
-    const toggle = document.getElementById('darkModeToggle');
-    if (!toggle) return;
-    const saved = localStorage.getItem('theme');
-    if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-    }
-    toggle.addEventListener('click', () => {
-        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-        document.documentElement.setAttribute('data-theme', isDark ? 'light' : 'dark');
-        localStorage.setItem('theme', isDark ? 'light' : 'dark');
-    });
-}
-
-// ===================================================================
-//                     PWA INSTALL PROMPT
-// ===================================================================
-let deferredInstallPrompt = null;
-function initPwaInstall() {
-    window.addEventListener('beforeinstallprompt', (e) => {
-        e.preventDefault();
-        deferredInstallPrompt = e;
-        if (sessionStorage.getItem('installBannerShown') || !document.querySelector('nav.navbar')) return;
-        sessionStorage.setItem('installBannerShown', '1');
-        const banner = document.createElement('div');
-        banner.id = 'installBanner';
-        banner.innerHTML = `<span class="install-icon"><i class="fa-solid fa-mobile-screen-button"></i></span>
-            <div style="flex:1;min-width:0;"><div style="font-weight:700;font-size:.95rem;">ثبّت لوحة التحكم على جهازك</div>
-            <div class="small text-muted">افتحها بنقرة واحدة حتى من دون إنترنت.</div></div>
-            <button id="installConfirmBtn" class="btn btn-sm btn-primary">تثبيت</button>
-            <button id="installCloseBtn" class="btn btn-sm btn-outline-secondary" aria-label="إغلاق"><i class="fa-solid fa-xmark"></i></button>`;
-        document.body.appendChild(banner);
-        banner.querySelector('#installCloseBtn').addEventListener('click', () => banner.remove());
-        banner.querySelector('#installConfirmBtn').addEventListener('click', async () => {
-            if (!deferredInstallPrompt) { banner.remove(); return; }
-            deferredInstallPrompt.prompt();
-            await deferredInstallPrompt.userChoice.catch(() => {});
-            deferredInstallPrompt = null;
-            banner.remove();
-        });
-    });
-}
-
-// ===================================================================
-//                     SESSION LOG (دفتر الجلسات)
-// ===================================================================
-function recordLoginSession(userName) {
-    try {
-        const sessions = JSON.parse(localStorage.getItem('loginSessions') || '[]');
-        const now = new Date();
-        const device = { ua: navigator.userAgent, t: now.getTime(), name: userName || '', time: now.toLocaleString('ar-EG') };
-        const currentDevice = navigator.userAgent.replace(/\d+/g, '#');
-        const isNewDevice = !sessions.some(s => s.ua && s.ua.replace(/\d+/g, '#') === currentDevice);
-        sessions.unshift(device);
-        localStorage.setItem('loginSessions', JSON.stringify(sessions.slice(0, 6)));
-        return isNewDevice && sessions.length > 1;
-    } catch (e) { return false; }
-}
-
-// ===================================================================
-//                     SESSION TIMEOUT
-// ===================================================================
-const SESSION_TIMEOUT_MS = 0; // 0 = لا انتهاء تلقائي للجلسة (الخروج يدوي فقط)
-const SESSION_WARNING_MS = 10 * 60 * 1000;
-let sessionTimer = null;
-let sessionWarningTimer = null;
-
-// «تذكرني»: the user asked to stay signed in, so no idle timeout runs for them.
-// The checkbox used to pick localStorage over sessionStorage and nothing else —
-// the 8-hour timer fired either way, which is why a remembered session still
-// got kicked out after 8 hours and the checkbox felt broken.
-const REMEMBER_SESSION_KEY = 'rememberSession';
-
-function isRememberedSession() {
-    try { return localStorage.getItem(REMEMBER_SESSION_KEY) === '1'; } catch (e) { return false; }
-}
-
-function setRememberedSession(on) {
-    try {
-        if (on) localStorage.setItem(REMEMBER_SESSION_KEY, '1');
-        else localStorage.removeItem(REMEMBER_SESSION_KEY);
-    } catch (e) { /* التخزين ممتلئ */ }
-}
-
-function startSessionTimeout() {
-    clearTimeout(sessionTimer);
-    clearTimeout(sessionWarningTimer);
-    const existingBanner = document.querySelector('.session-timeout-banner');
-    if (existingBanner) existingBanner.remove();
-    // الجلسة لا تنتهي تلقائياً بانتهاء الوقت (إلا عند الضغط الصريح على تسجيل الخروج).
-    return;
-}
-
-function showSessionWarning(durationMs) {
-    const existing = document.querySelector('.session-timeout-banner');
-    if (existing) return;
-    const minutes = Math.ceil(durationMs / 60000);
-    const banner = document.createElement('div');
-    banner.className = 'session-timeout-banner';
-    banner.innerHTML = `<i class="fa-solid fa-clock"></i> ستنتهي جلستك خلال ${minutes} دقيقة. <button id="extendSessionBtn">تمديد الجلسة</button>`;
-    document.body.appendChild(banner);
-    document.getElementById('extendSessionBtn').addEventListener('click', () => {
-        banner.remove();
-        clearTimeout(sessionTimer);
-        clearTimeout(sessionWarningTimer);
-        const now = Date.now();
-        if (localStorage.getItem('currentUser')) localStorage.setItem('loginTimestamp', now);
-        else sessionStorage.setItem('loginTimestamp', now);
-        startSessionTimeout();
-    });
-}
 
 async function forceLogout(message) {
     clearTimeout(sessionTimer);
@@ -151,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_nNmC-H4bLqT2W48ywN8Z5GlDfXq4DntS3HQ8IoZU5S5yubnMYxr7-gWGvm6Db4c6/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxEBCOw0scEiHfl6l6lveeX62EPg9Y4TBEIAt2WifB5hHN01Xw69noOeGG5o_OLVpY/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -408,6 +294,8 @@ function renderRejectedBanner(rejected) {
 }
 
 async function checkRejections({ force = false } = {}) {
+    // أُلغي شريط الإشعارات العلوي: لا نُطلق طلبات الشبكة أصلاً إن لم يوجد وعاؤه.
+    if (!document.getElementById('rejection-notices')) return;
     if (rejectionCheckInFlight) return;
     const user = getStoredUser();
     if (!user) { removeRejectedBanner(); return; }
@@ -652,6 +540,8 @@ async function loadTeamEntrySources() {
 }
 
 async function checkTeamEntryFeed({ force = false } = {}) {
+    // أُلغي شريط الإشعارات العلوي: لا نستعلم أربعة مصادر بلا مكان لعرضها.
+    if (!document.getElementById('entry-feed-notices')) return;
     if (entryFeedCheckInFlight) return;
     const user = getStoredUser();
     if (!user) { removeEntryFeedBanner(); return; }
@@ -1413,98 +1303,6 @@ const viewActivators = {};
 const viewMounted = {};
 let currentRoute = null;
 
-// ===================================================================
-// مؤشر تحميل التنقل بين التبويبات — يظهر عندما ينتقل المستخدم بين الصفحات
-// وتستغرق بيانات الصفحة وقتاً في الوصول، حتى لا يبدو الموقع معطلاً.
-// ===================================================================
-let navLoadingEl = null;
-const NAV_LOADING_DELAY_MS = 250; // لا نظهر المؤشر للتنقلات الفورية جداً
-let navLoadingTimer = null;
-function showNavLoading() {
-    if (navLoadingTimer) return; // التنقل سيكتمل قبل أن يظهر المؤشر
-    navLoadingTimer = setTimeout(() => {
-        if (!navLoadingEl) {
-            navLoadingEl = document.createElement('div');
-            navLoadingEl.id = 'nav-loading-indicator';
-            navLoadingEl.style.cssText = `
-                position:fixed;top:0;right:0;left:0;height:4px;
-                background:linear-gradient(90deg, var(--primary-2, #6366f1), var(--primary, #4f46e5));
-                z-index:10000;transform:scaleX(0);transform-origin:right;
-                transition:transform .25s ease, opacity .2s ease;
-            `;
-            document.documentElement.appendChild(navLoadingEl);
-        }
-        requestAnimationFrame(() => {
-            if (navLoadingEl) navLoadingEl.style.transform = 'scaleX(1)';
-        });
-    }, NAV_LOADING_DELAY_MS);
-}
-function hideNavLoading() {
-    if (navLoadingTimer) { clearTimeout(navLoadingTimer); navLoadingTimer = null; }
-    if (navLoadingEl) {
-        navLoadingEl.style.transform = 'scaleX(0)';
-        setTimeout(() => { if (navLoadingEl && navLoadingEl.parentNode) navLoadingEl.remove(); navLoadingEl = null; }, 250);
-    }
-}
-
-// ===================================================================
-// حالة تحميل داخل كل صفحة — تظهر عندما تكون بيانات الصفحة جارية في الخلفية
-// ولا تمنع ظهور واجهة الصفحة نفسها.
-// ===================================================================
-let pageLoadingEl = null;
-function showPageLoading() {
-    if (pageLoadingEl) return;
-    pageLoadingEl = document.createElement('div');
-    pageLoadingEl.id = 'page-loading-indicator';
-    pageLoadingEl.style.cssText = `
-        position:fixed;top:4px;right:0;left:0;height:3px;
-        background:linear-gradient(90deg, var(--primary-2, #6366f1), var(--primary, #4f46e5));
-        z-index:10001;transform:scaleX(0);transform-origin:right;
-        transition:transform .2s ease;
-    `;
-    document.documentElement.appendChild(pageLoadingEl);
-    requestAnimationFrame(() => { if (pageLoadingEl) pageLoadingEl.style.transform = 'scaleX(1)'; });
-}
-function hidePageLoading() {
-    if (pageLoadingEl) {
-        pageLoadingEl.style.transform = 'scaleX(0)';
-        setTimeout(() => { if (pageLoadingEl && pageLoadingEl.parentNode) pageLoadingEl.remove(); pageLoadingEl = null; }, 200);
-    }
-}
-
-// ===================================================================
-// إشعار Toast موحد — متاح لكل الصفحات عبر window.showToast.
-// يُعرض في الأسفل وسط الشاشة ويختفي تلقائياً.
-// ===================================================================
-window.showToast = function (message, isError = false, durationMs = 3500) {
-    const container = document.getElementById('toast-notification');
-    const messageEl = container ? container.querySelector('.toast-message') : null;
-    if (!container || !messageEl) return;
-    messageEl.textContent = String(message ?? '');
-    messageEl.classList.toggle('error', isError === true);
-    container.classList.add('show');
-    clearTimeout(container.dataset.toastTimer);
-    container.dataset.toastTimer = setTimeout(() => {
-        container.classList.remove('show');
-    }, Number(durationMs) || 3500);
-};
-
-// ===================================================================
-// رسائل أخطاء شبكة موحدة — تُترجم أخطاء fetch/Ajax إلى رسائل عربية واضحة.
-// ===================================================================
-function formatNetworkError(error) {
-    if (!error) return 'حدث خطأ غير متوقع.';
-    const msg = String(error.message || error || '');
-    if (error.name === 'AbortError' || msg.includes('aborted')) return 'انتهت مهلة الاتصال. يرجى المحاولة مرة أخرى.';
-    if (msg.includes('Failed to fetch') || msg.includes('network')) return 'لا يوجد اتصال بالإنترنت. تأكد من اتصالك وحاول مرة أخرى.';
-    if (msg.includes('HTTP 401') || msg.includes('401')) return 'انتهت جلسة الدخول. يرجى تسجيل الدخول مرة أخرى.';
-    if (msg.includes('HTTP 403') || msg.includes('403')) return 'غير مصرح لك بتنفيذ هذا الإجراء.';
-    if (msg.includes('HTTP 429') || msg.includes('429')) return 'عديد الطلبات. يرجى الانتظار قليلاً ثم المحاولة.';
-    if (msg.includes('HTTP 500') || msg.includes('500')) return 'خطأ في الخادم. يرجى المحاولة لاحقاً.';
-    if (msg.includes('HTTP')) return 'خطأ في الاتصال بالخادم. يرجى المحاولة مرة أخرى.';
-    return msg || 'حدث خطأ غير متوقع.';
-}
-
 // تسجيل دالة تهيئة كل شاشة (تُنفَّذ مرة واحدة عند أول فتح للشاشة).
 function registerView(route, activator) { viewActivators[route] = activator; }
 
@@ -1768,11 +1566,11 @@ function bindShellUserControls() {
             activateRoute();
         });
     }
-    // إظهار وإخفاء روابط التنقل حسب قائمة الصفحات المعتمدة للموظف.
+    // إظهار وإخفاء روابط التنقل في السايدبار حسب قائمة الصفحات المعتمدة للموظف.
     const role = normalizedUserRole(user);
-    document.querySelectorAll('.navbar-nav .nav-link[data-route]').forEach(link => {
+    document.querySelectorAll('.sidebar-nav .nav-link[data-route]').forEach(link => {
         const route = String(link.dataset.route || '');
-        const item = link.closest('.nav-item');
+        const item = link.closest('li');
         const allowed = route === 'page-permissions' || route === 'users'
             ? role === 'admin'
             : userCanAccessAppPage(user, route);
@@ -1862,7 +1660,7 @@ async function activateRoute() {
         if (sec && r !== 'login') sec.classList.toggle('d-none', r !== route);
     });
 
-    document.querySelectorAll('.navbar-nav .nav-link').forEach(link => {
+    document.querySelectorAll('.sidebar-nav .nav-link').forEach(link => {
         link.classList.toggle('active', link.dataset.route === route);
     });
 
@@ -1902,6 +1700,52 @@ document.addEventListener('DOMContentLoaded', () => {
     initPwaInstall();
     startSessionTimeout();
     activateRoute();
+
+    // ===================================================================
+    // Sidebar Toggle — فتح/إغلاق السايدبار العمودي
+    // ===================================================================
+    const sidebarToggle = document.getElementById('sidebarToggle');
+    const appSidebar = document.getElementById('app-sidebar');
+    const appTopbar = document.getElementById('app-topbar');
+    const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+
+    if (sidebarToggle && appSidebar) {
+        const setSidebarOpen = (open) => {
+            appSidebar.classList.toggle('open', open);
+            if (appTopbar) appTopbar.classList.toggle('sidebar-open', open);
+            document.body.classList.toggle('sidebar-open', open);
+            sidebarToggle.classList.toggle('is-open', open);
+            sidebarToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            sidebarToggle.setAttribute('aria-label', open ? 'إغلاق القائمة' : 'فتح القائمة');
+            if (sidebarBackdrop) sidebarBackdrop.classList.toggle('show', open);
+        };
+        const toggleSidebar = () => setSidebarOpen(!appSidebar.classList.contains('open'));
+
+        sidebarToggle.addEventListener('click', toggleSidebar);
+
+        if (sidebarBackdrop) {
+            sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
+        }
+
+        // إغلاق السايدبار تلقائياً عند النقر على أي رابط تنقل (على الشاشات الصغيرة)
+        document.querySelectorAll('.sidebar-nav .nav-link').forEach(link => {
+            link.addEventListener('click', () => setSidebarOpen(false));
+        });
+
+        // إغلاق السايدبار عند النقر خارجه (على سطح المكتب)
+        document.addEventListener('click', (e) => {
+            if (!appSidebar.classList.contains('open')) return;
+            if (!appSidebar.contains(e.target) && !sidebarToggle.contains(e.target)) {
+                setSidebarOpen(false);
+            }
+        });
+
+        // زر Escape يغلق القائمة أيضاً (وصولية لوحة المفاتيح)
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && appSidebar.classList.contains('open')) setSidebarOpen(false);
+        });
+    }
+
     // V73: الإشعارات بعد أول شاشة لا في لحظة إقلاعها (7 طلبات بطيئة).
     afterFirstScreen(() => checkRejections(), 2500);
     afterFirstScreen(() => checkTeamEntryFeed(), 3000);
@@ -2357,11 +2201,7 @@ async function fetchTeamOptions(currentUser) {
 }
 
 // ---- Shared utility functions used by more than one page (history + dashboard) ----
-function escapeHtmlGlobal(value) {
-    return String(value ?? '').replace(/[&<>"']/g, char => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
-    }[char]));
-}
+// escapeHtmlGlobal transferred to core-ui.js
 
 function reportsToCSV(reports, options = {}) {
     if (!Array.isArray(reports) || !reports.length) return 'لا توجد بيانات';

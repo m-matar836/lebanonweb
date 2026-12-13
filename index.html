@@ -104,79 +104,83 @@
          هيكل التطبيق (الشل) — يظهر بعد تسجيل الدخول
     ================================================================= -->
     <div id="app-shell" class="d-none" hidden>
-        <!-- =========== NAVBAR START =========== -->
-        <!-- xxl (1400px), NOT lg (992px). Nine long Arabic labels plus five
-             buttons cannot fit inline at tablet-landscape widths (1080-1194px),
-             and .nav-link forbids wrapping, so the bar overlapped itself. At lg a
-             tablet got the hamburger in portrait but a broken bar in landscape. -->
-        <nav class="navbar navbar-expand-xxl navbar-light bg-white shadow-sm">
+        <!-- =========== TOP BAR START =========== -->
+        <header id="app-topbar" class="app-topbar">
             <div class="container-fluid">
-                <a class="navbar-brand" href="#/reports">
-                    <i class="fa-solid fa-file-lines"></i>
-                    لوحة التحكم
-                </a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
-                <div class="collapse navbar-collapse" id="mainNav">
-                    <ul class="navbar-nav mb-2 mb-lg-0">
-                        <li class="nav-item">
-                            <a class="nav-link nav-link-reports" data-route="reports" href="#/reports"><i class="fa-solid fa-file-lines me-1"></i>إدخال التقارير</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link nav-link-history" data-route="history" href="#/history"><i class="fa-solid fa-clock-rotate-left me-1"></i>سجل التعديلات</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link nav-link-expenses" data-route="expenses" href="#/expenses"><i class="fa-solid fa-money-bill-transfer me-1"></i>المصاريف</a>
-                        </li>
-                        <li class="nav-item">
-    <a class="nav-link nav-link-monthly-plan" data-route="monthly-plan" href="#/monthly-plan">
-        <i class="fa-solid fa-calendar-days me-1"></i>الخطة الشهرية
-    </a>
-</li>
-                        <li class="nav-item">
-                            <a class="nav-link nav-link-movement" data-route="movement" href="#/movement"><i class="fa-solid fa-boxes-stacked me-1"></i>سحب / مرتجع مواد</a>
-                        </li>
-                        <li class="nav-item"><a class="nav-link nav-link-attendance" data-route="attendance" href="#/attendance"><i class="fa-solid fa-user-clock me-1"></i>الدوام</a></li>
-                        <li class="nav-item"><a class="nav-link nav-link-salary" data-route="salary" href="#/salary"><i class="fa-solid fa-hand-holding-dollar me-1"></i>السلف المالية</a></li>                               
-                        <!--<li class="nav-item"><a class="nav-link nav-link-complaints" data-route="complaints" href="#/complaints"><i class="fa-solid fa-comment-dots me-1"></i>شكاوي والملاحظات</a></li>-->
-                        <li class="nav-item"><a class="nav-link nav-link-dashboard" data-route="dashboard" href="#/dashboard"><i class="fa-solid fa-chart-line me-1"></i>التحليلات</a></li>
-                        <li class="nav-item"><a class="nav-link nav-link-exec-report" data-route="exec-report" href="#/exec-report"><i class="fa-solid fa-file-powerpoint me-1"></i>التقارير التنفيذية</a></li>
-                        <li class="nav-item"><a class="nav-link nav-link-ads" data-route="ads" href="#/ads"><i class="fa-solid fa-bullhorn me-1"></i>الإعلانات</a></li>
-                        <li class="nav-item"><a class="nav-link nav-link-notifications" data-route="notifications" href="#/notifications"><i class="fa-solid fa-bell me-1"></i>الإشعارات <span id="notificationsUnreadBadge" class="badge bg-danger ms-1 d-none">0</span></a></li>
-                        <li class="nav-item"><a class="nav-link nav-link-report-center" data-route="report-center" href="#/report-center" style="display:none;"><i class="fa-solid fa-chart-pie me-1"></i>مركز التقارير التحليلية</a></li>
-<li class="nav-item"><a class="nav-link nav-link-users" data-route="users" href="#/users" style="display:none;"><i class="fa-solid fa-users-gear me-1"></i>المستخدمون</a></li>
-<li class="nav-item"><a class="nav-link nav-link-page-permissions" data-route="page-permissions" href="#/page-permissions" style="display:none;"><i class="fa-solid fa-user-shield me-1"></i>صلاحيات الصفحات</a></li>
-                    </ul>
-                    <div class="d-flex align-items-center me-auto">
-                        <button type="button" class="btn btn-sm btn-outline-primary me-2" data-refresh-cache title="جلب أحدث البيانات من Google Sheets">
-                            <i class="fa-solid fa-arrows-rotate me-1"></i>تحديث البيانات
+                <div class="d-flex align-items-center justify-content-between w-100">
+                    <!-- جانب اليمين (начало في RTL): زر القائمة + الشعار -->
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="sidebar-toggle-btn" id="sidebarToggle" title="القائمة الرئيسية" aria-label="فتح القائمة" aria-expanded="false" aria-controls="app-sidebar">
+                            <span class="sidebar-toggle-icon" aria-hidden="true">
+                                <i class="fa-solid fa-bars toggle-icon-bars"></i>
+                                <i class="fa-solid fa-xmark toggle-icon-close"></i>
+                            </span>
                         </button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary me-2" data-install-data-sync style="display:none;" title="مزامنة تعديلات Google Sheets مع المتصفحات المفتوحة تلقائياً">
-                            <i class="fa-solid fa-link me-1"></i>تفعيل المزامنة
+                        <a class="sidebar-brand d-flex align-items-center gap-2 text-decoration-none" href="#/reports">
+                            <i class="fa-solid fa-file-lines"></i>
+                            <span class="d-none d-sm-inline">لوحة التحكم</span>
+                        </a>
+                    </div>
+                    <!-- جانب اليسار: الإجراءات السريعة -->
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-refresh-cache title="جلب أحدث البيانات من Google Sheets">
+                            <i class="fa-solid fa-arrows-rotate"></i>
                         </button>
-                        <span id="syncPendingBadge" class="sync-badge d-none" title="عناصر بانتظار المزامنة"></span>
-                        <button type="button" class="dark-mode-toggle me-2" id="darkModeToggle" title="تبديل الوضع الداكن/الفاتح">
+                        <button type="button" class="dark-mode-toggle" id="darkModeToggle" title="تبديل الوضع الداكن/الفاتح">
                             <i class="fa-solid fa-moon"></i><i class="fa-solid fa-sun"></i>
                         </button>
-                        <span id="welcomeMessage" class="navbar-text me-3"></span>&nbsp;&nbsp;
-                        <button id="logoutBtn" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-sign-out-alt me-1"></i>تسجيل الخروج</button>
+                        <span id="welcomeMessage" class="navbar-text"></span>
+                        <button id="logoutBtn" type="button" class="btn btn-sm btn-outline-danger" title="تسجيل خروج" aria-label="تسجيل خروج">
+                            <i class="fa-solid fa-sign-out-alt me-1" aria-hidden="true"></i><span class="logout-label">تسجيل خروج</span>
+                        </button>
                     </div>
                 </div>
             </div>
-        </nav>
-        <!-- =========== NAVBAR END =========== -->
+        </header>
+        <!-- =========== TOP BAR END =========== -->
+
+        <!-- =========== SIDEBAR START (عمودي على يمين الشاشة) =========== -->
+        <aside id="app-sidebar" class="app-sidebar">
+            <div class="sidebar-header p-3 border-bottom">
+                <a href="#/reports" class="sidebar-brand d-flex align-items-center gap-2 text-decoration-none">
+                    <i class="fa-solid fa-file-lines"></i>
+                    <span>لوحة التحكم</span>
+                </a>
+            </div>
+            <nav class="sidebar-nav flex-fill overflow-y-auto">
+                <ul class="list-unstyled">
+                    <li><a class="nav-link nav-link-reports" data-route="reports" href="#/reports"><i class="fa-solid fa-file-lines me-2"></i><span>إدخال التقارير</span></a></li>
+                    <li><a class="nav-link nav-link-history" data-route="history" href="#/history"><i class="fa-solid fa-clock-rotate-left me-2"></i><span>سجل التعديلات</span></a></li>
+                    <li><a class="nav-link nav-link-expenses" data-route="expenses" href="#/expenses"><i class="fa-solid fa-money-bill-transfer me-2"></i><span>المصاريف</span></a></li>
+                    <li><a class="nav-link nav-link-monthly-plan" data-route="monthly-plan" href="#/monthly-plan"><i class="fa-solid fa-calendar-days me-2"></i><span>الخطة الشهرية</span></a></li>
+                    <li><a class="nav-link nav-link-movement" data-route="movement" href="#/movement"><i class="fa-solid fa-boxes-stacked me-2"></i><span>سحب / مرتجع مواد</span></a></li>
+                    <li><a class="nav-link nav-link-attendance" data-route="attendance" href="#/attendance"><i class="fa-solid fa-user-clock me-2"></i><span>الدوام</span></a></li>
+                    <li><a class="nav-link nav-link-salary" data-route="salary" href="#/salary"><i class="fa-solid fa-hand-holding-dollar me-2"></i><span>السلف المالية</span></a></li>
+                    <li><a class="nav-link nav-link-dashboard" data-route="dashboard" href="#/dashboard"><i class="fa-solid fa-chart-line me-2"></i><span>التحليلات</span></a></li>
+                    <li><a class="nav-link nav-link-exec-report" data-route="exec-report" href="#/exec-report"><i class="fa-solid fa-file-powerpoint me-2"></i><span>التقارير التنفيذية</span></a></li>
+                    <li><a class="nav-link nav-link-ads" data-route="ads" href="#/ads"><i class="fa-solid fa-bullhorn me-2"></i><span>الإعلانات</span></a></li>
+                    <li><a class="nav-link nav-link-notifications" data-route="notifications" href="#/notifications"><i class="fa-solid fa-bell me-2"></i><span>الإشعارات <span id="notificationsUnreadBadge" class="badge bg-danger ms-auto d-none">0</span></span></a></li>
+                    <!-- الصفحات الإدارية مخفية افتراضياً (تُظهرها core.js حسب الصلاحيات) -->
+                    <li><a class="nav-link nav-link-report-center" data-route="report-center" href="#/report-center" style="display:none;"><i class="fa-solid fa-chart-pie me-2"></i><span>مركز التقارير التحليلية</span></a></li>
+                    <li><a class="nav-link nav-link-users" data-route="users" href="#/users" style="display:none;"><i class="fa-solid fa-users-gear me-2"></i><span>المستخدمون</span></a></li>
+                    <li><a class="nav-link nav-link-page-permissions" data-route="page-permissions" href="#/page-permissions" style="display:none;"><i class="fa-solid fa-user-shield me-2"></i><span>صلاحيات الصفحات</span></a></li>
+                </ul>
+            </nav>
+            <div class="sidebar-footer p-3 border-top">
+                <span id="syncPendingBadge" class="badge bg-warning text-dark d-none d-block mb-2" title="عناصر بانتظار المزامنة">0</span>
+            </div>
+        </aside>
+        <!-- خلفية معتمة تُغلق السايدبار عند النقر خارجها -->
+        <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+        <!-- =========== SIDEBAR END =========== -->
 
         <div id="offline-status" class="position-fixed top-0 start-50 translate-middle-x mt-2 px-3 py-2 rounded-pill shadow-sm small fw-bold" style="z-index:1080;display:none;"></div>
         <div id="toast-notification" class="toast-container">
             <div class="toast-message"></div>
         </div>
 
-        <!-- V69: إشعارات الرفض — تظهر للموظف عند فتح الحساب (تقرير/دوام/حركة مادة مرفوضة) -->
-        <div id="rejection-notices" class="px-3 mt-2"></div>
-
-        <!-- إشعار إدخالات الفريق الجديدة — للأدمن (الكل) والمدير (فريقه) -->
-        <div id="entry-feed-notices" class="px-3 mt-2"></div>
+        <!-- شريط الإشعارات العلوي أُلغي نهائياً: التنبيهات متاحة داخل صفحة «الإشعارات»
+             فقط، حتى لا يحجب رأس الصفحة ولا يستهلك طلبات إضافية عند كل فتح. -->
 
         <main id="view-root">
             <section id="view-monthly-plan" class="d-none">
@@ -2325,6 +2329,7 @@
 <!-- Chart.js (~205KB) أُزيل من مسار أول تحميل: لا تحتاجه إلا شاشة التحليلات.
      يجلبه ensureChartLib() في core.js عند فتح التحليلات (ويُدفَّأ مسبقاً في
      الخلفية لأصحاب الصلاحية)، فيسقط ثلث الحمولة عن شاشة الدخول وبقية الشاشات. -->
+    <script src="core-ui.js" defer></script>
     <script src="core.js" defer></script>
     <script src="page-monthly-plan.js" defer></script>
     <script src="page-login.js" defer></script>
