@@ -2658,6 +2658,8 @@ body.sidebar-open {
 /* زر تبديل السايدبار في الشريط العلوي */
 #sidebarToggle,
 .sidebar-toggle-btn {
+    position: relative;
+    overflow: hidden;
     flex: 0 0 auto;
     width: 38px;
     height: 38px;
@@ -2666,27 +2668,45 @@ body.sidebar-open {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 0;
+    border: 1px solid rgba(255, 255, 255, .22);
     border-radius: 12px;
     color: #fff;
     background: var(--gradient);
-    box-shadow: 0 10px 22px -12px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .32);
+    box-shadow: 0 10px 22px -12px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .34);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: transform .2s cubic-bezier(.22, .61, .36, 1), box-shadow .25s ease, filter .25s ease;
+    transition: transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .28s cubic-bezier(.22, .61, .36, 1), filter .25s ease, border-color .25s ease;
+}
+.sidebar-toggle-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: inherit;
+    border: 2px solid rgba(255, 255, 255, .55);
+    opacity: 0;
+    transform: scale(.86);
+    pointer-events: none;
+    transition: opacity .28s ease, transform .34s cubic-bezier(.22, .61, .36, 1);
 }
 .sidebar-toggle-btn:hover {
-    transform: translateY(-1px);
-    filter: brightness(1.07);
-    box-shadow: 0 14px 26px -12px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .38);
+    transform: translateY(-1.5px) scale(1.03);
+    filter: brightness(1.08);
+    border-color: rgba(255, 255, 255, .42);
+    box-shadow: 0 14px 26px -11px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .42);
 }
 .sidebar-toggle-btn:active {
-    transform: scale(.94);
-    box-shadow: 0 6px 14px -10px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .22);
+    transform: scale(.92);
+    box-shadow: 0 5px 12px -9px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 .sidebar-toggle-btn.is-open {
-    box-shadow: 0 0 0 3px var(--primary-tint), 0 12px 24px -12px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .36);
-    filter: brightness(1.05);
+    transform: scale(1.04);
+    border-color: rgba(255, 255, 255, .55);
+    box-shadow: 0 0 0 3px var(--primary-tint), 0 14px 28px -10px var(--primary), inset 0 1px 0 rgba(255, 255, 255, .44);
+    filter: brightness(1.08);
+}
+.sidebar-toggle-btn.is-open::after {
+    opacity: .65;
+    transform: scale(1);
 }
 .sidebar-toggle-btn:focus-visible {
     outline: 3px solid var(--primary-tint);
@@ -2706,19 +2726,19 @@ body.sidebar-open {
     justify-content: center;
     font-size: 1rem;
     line-height: 1;
-    transition: transform .28s cubic-bezier(.22, .61, .36, 1), opacity .2s ease;
+    transition: transform .34s cubic-bezier(.34, 1.56, .64, 1), opacity .22s ease;
 }
 .sidebar-toggle-icon .toggle-icon-close {
     opacity: 0;
-    transform: rotate(-90deg) scale(.55);
+    transform: rotate(-135deg) scale(.45);
 }
 .sidebar-toggle-btn.is-open .toggle-icon-bars {
     opacity: 0;
-    transform: rotate(90deg) scale(.55);
+    transform: rotate(135deg) scale(.45);
 }
 .sidebar-toggle-btn.is-open .toggle-icon-close {
     opacity: 1;
-    transform: rotate(0deg) scale(1);
+    transform: rotate(0deg) scale(1.06);
 }
 
 /* المحتوى الرئيسي بعرض كامل — السايدبار ينسدل فوقه لا يزيحه */
@@ -2731,10 +2751,26 @@ body.sidebar-open {
 
 /* تعديلات للشاشات الصغيرة (الجوال) — السايدبار ينسدل تحت الشريط العلوي */
 @media (max-width: 767.98px) {
+    /* إبقاء زر فتح وإغلاق القائمة (#sidebarToggle) فقط في الشريط العلوي على الجوال */
+    .app-topbar .container-fluid > .d-flex > :not(#sidebarToggle),
+    .app-topbar #logoutBtn,
+    .app-topbar #welcomeMessage,
+    .app-topbar .sidebar-brand,
+    .app-topbar [data-refresh-cache],
+    .app-topbar #darkModeToggle,
+    .app-topbar .dark-mode-toggle,
+    .app-topbar .sync-badge {
+        display: none !important;
+    }
+    .app-topbar #sidebarToggle,
+    .app-topbar .sidebar-toggle-btn {
+        display: inline-flex !important;
+    }
     .app-sidebar {
         width: 100vw;
         max-width: 300px;
         transform: translateX(100%);
+        transition: transform .36s cubic-bezier(.22, .61, .36, 1), box-shadow .3s ease;
     }
     .app-sidebar.open {
         transform: translateX(0);
@@ -2745,13 +2781,6 @@ body.sidebar-open {
     #view-root {
         margin-right: 0;
         padding-top: 70px;
-    }
-    .app-topbar .sidebar-brand span.d-none.d-sm-inline {
-        display: none !important;
-    }
-    .app-topbar #logoutBtn {
-        padding-inline: .55rem;
-        font-size: .78rem;
     }
 }
 
