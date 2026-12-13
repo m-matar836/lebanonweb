@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwgJnymtR7MJaKpJY2Sht9ystJ-cgWyFRobgmC3AozbOAiqkSo4rHDhF9Mb1wFHUIuU/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbylwG7tt93GdtRb3AGrPjyNIRc6C4jYkdcwLTLWBlysmBC-PmMxJbfwdau19kH02iBL/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1340,6 +1340,23 @@ function defaultClientPagesForUser(user) {
     return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','notifications'];
 }
 
+function normalizeClientPageAccessMap(user) {
+    const map = Object.create(null);
+    const raw = user && user.pageAccess;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        Object.keys(raw).forEach(page => {
+            const level = String(raw[page] || '').trim().toLowerCase();
+            if (level === 'read' || level === 'edit') map[page] = level;
+        });
+    }
+    // توافق: إذا لم توجد خريطة مستويات، اعتبر كل صفحة مسموحة = تعديل.
+    if (!Object.keys(map).length) {
+        const pages = Array.isArray(user?.allowedPages) ? user.allowedPages : defaultClientPagesForUser(user);
+        pages.forEach(p => { map[p] = 'edit'; });
+    }
+    return map;
+}
+
 function userCanAccessAppPage(user, route) {
     if (!user || !route || route === 'login') return !!user;
     const role = normalizedUserRole(user);
@@ -1347,8 +1364,52 @@ function userCanAccessAppPage(user, route) {
     if (route === 'users' || route === 'page-permissions') return false;
     // تبقى الشاشات الإدارية التسويقية خاضعة لصلاحية الدور الأصلية، بالإضافة إلى اختيار الصفحة.
     if (['dashboard','exec-report','report-center'].includes(route) && !['admin','manager'].includes(role)) return false;
+    const access = normalizeClientPageAccessMap(user);
+    if (access[route] === 'read' || access[route] === 'edit') return true;
     const pages = Array.isArray(user.allowedPages) ? user.allowedPages : defaultClientPagesForUser(user);
     return pages.includes(route);
+}
+
+function userCanEditAppPage(user, route) {
+    if (!user || !route || route === 'login') return false;
+    const role = normalizedUserRole(user);
+    if (role === 'admin') return true;
+    if (route === 'users' || route === 'page-permissions') return false;
+    if (['dashboard','exec-report','report-center'].includes(route) && !['admin','manager'].includes(role)) return false;
+    const access = normalizeClientPageAccessMap(user);
+    if (access[route] === 'edit') return true;
+    // إن لم تُعرّف مستويات بعد (جلسات قديمة)، الإبقاء على سلوك التعديل الكامل لأي صفحة مسموحة.
+    if (!user.pageAccess || typeof user.pageAccess !== 'object') {
+        return userCanAccessAppPage(user, route);
+    }
+    return false;
+}
+
+function applyPageAccessMode(route) {
+    try {
+        const user = typeof getStoredUser === 'function' ? getStoredUser() : null;
+        const canEdit = userCanEditAppPage(user, route);
+        const canRead = userCanAccessAppPage(user, route);
+        document.body.classList.toggle('page-access-read', !!(canRead && !canEdit));
+        document.body.classList.toggle('page-access-edit', !!canEdit);
+        document.body.dataset.pageAccess = canEdit ? 'edit' : (canRead ? 'read' : 'none');
+        let banner = document.getElementById('pageAccessReadOnlyBanner');
+        if (canRead && !canEdit) {
+            if (!banner) {
+                banner = document.createElement('div');
+                banner.id = 'pageAccessReadOnlyBanner';
+                banner.className = 'alert alert-warning py-2 px-3 mb-0 rounded-0 text-center small fw-bold';
+                banner.setAttribute('role', 'status');
+                banner.innerHTML = '<i class="fa-solid fa-eye me-1"></i> وضع القراءة فقط — لا يمكنك حفظ أو تعديل البيانات في هذه الصفحة.';
+                const topbar = document.getElementById('app-topbar');
+                if (topbar && topbar.parentNode) topbar.parentNode.insertBefore(banner, topbar.nextSibling);
+                else document.body.prepend(banner);
+            }
+            banner.classList.remove('d-none');
+        } else if (banner) {
+            banner.classList.add('d-none');
+        }
+    } catch (e) {}
 }
 
 function persistCurrentUserRecord(user) {
@@ -1369,6 +1430,7 @@ function ensurePagePermissionsFresh(user) {
         // لا نعيد كتابة جلسة قديمة إذا انتهت صلاحيتها أثناء الطلب.
         if (!latest || authExpiryHandled) return null;
         latest.allowedPages = result.allowedPages;
+        latest.pageAccess = result.pageAccess && typeof result.pageAccess === 'object' ? result.pageAccess : {};
         latest.pagePermissionsExplicit = !!result.explicit;
         latest.pagePermissionsFetchedAt = Number(result.fetchedAt) || Date.now();
         if (result.role) {
@@ -1382,6 +1444,8 @@ function ensurePagePermissionsFresh(user) {
             const activeRoute = routeFromHash();
             if (activeRoute && activeRoute !== 'login' && !userCanAccessAppPage(latest, activeRoute)) {
                 navigateHome();
+            } else if (activeRoute) {
+                applyPageAccessMode(activeRoute);
             }
         }
         return latest;
@@ -1394,6 +1458,10 @@ function ensurePagePermissionsFresh(user) {
         if (!latest || authExpiryHandled || err?.code === 'unauthorized') return null;
         // توافق رجعي في حال تعطل خدمة الصلاحيات فقط، مع الاحتفاظ بسلوك الدور الأصلي.
         if (!Array.isArray(latest.allowedPages)) latest.allowedPages = defaultClientPagesForUser(latest);
+        if (!latest.pageAccess || typeof latest.pageAccess !== 'object') {
+            latest.pageAccess = Object.create(null);
+            latest.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
+        }
         latest.pagePermissionsFetchedAt = Date.now();
         persistCurrentUserRecord(latest);
         console.warn('Page permissions refresh:', err);
@@ -1653,6 +1721,13 @@ async function activateRoute() {
     hideAppSplash();
     document.body.classList.toggle('login-body', isLogin);
     document.documentElement.classList.toggle('has-stored-session', !!user && !isLogin);
+    if (!isLogin) applyPageAccessMode(route);
+    else {
+        document.body.classList.remove('page-access-read', 'page-access-edit');
+        document.body.dataset.pageAccess = '';
+        const ban = document.getElementById('pageAccessReadOnlyBanner');
+        if (ban) ban.classList.add('d-none');
+    }
 
     const loginView = document.getElementById('view-login');
     const appShell = document.getElementById('app-shell');

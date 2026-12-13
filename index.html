@@ -1622,7 +1622,7 @@
                     <div class="page-hero-icon"><i class="fa-solid fa-user-shield"></i></div>
                     <div>
                         <h1 class="page-hero-title">إدارة صلاحيات الصفحات</h1>
-                        <p class="page-hero-sub">حدد الصفحات التي يستطيع كل موظف الوصول إليها. تبقى صلاحيات الدور الأساسية مطبقة على العمليات الحساسة.</p>
+                        <p class="page-hero-sub">حدد لكل موظف مستوى الوصول لكل صفحة: بدون صلاحية، قراءة فقط، أو قراءة وتعديل. تبقى صلاحيات الدور الأساسية مطبقة على العمليات الحساسة.</p>
                     </div>
                 </div>
             </div>
@@ -1630,15 +1630,22 @@
                 <div class="card shadow-sm mb-3">
                     <div class="card-body">
                         <div class="row g-3 align-items-end">
-                            <div class="col-lg-7">
+                            <div class="col-lg-4">
+                                
+                                <div id="pagePermEmployeeFilterHint" class="form-text">
+                                <label for="pagePermEmployeeFilter" class="form-label fw-bold">بحث بالاسم</label>
+                                عدد الموظفين: —</div>
+                                <input type="search" id="pagePermEmployeeFilter" class="form-control" placeholder="أي جزء من الاسم أو اسم الدخول..." autocomplete="off">
+                            </div>
+                            <div class="col-lg-4">
                                 <label for="pagePermEmployeeSelect" class="form-label fw-bold">اختر الموظف</label>
                                 <select id="pagePermEmployeeSelect" class="form-select">
                                     <option value="">جاري تحميل الموظفين...</option>
                                 </select>
                             </div>
                             <div class="col-lg-5 d-flex flex-wrap gap-2">
-                                <button type="button" class="btn btn-outline-secondary" id="pagePermSelectAllBtn"><i class="fa-solid fa-check-double me-1"></i>تحديد كل المتاح</button>
-                                <button type="button" class="btn btn-outline-secondary" id="pagePermClearBtn"><i class="fa-solid fa-eraser me-1"></i>إلغاء التحديد</button>
+                                <button type="button" class="btn btn-outline-secondary" id="pagePermSelectAllBtn" title="تعيين كل الصفحات المتاحة إلى قراءة وتعديل"><i class="fa-solid fa-check-double me-1"></i>كل الصفحات تعديل</button>
+                                <button type="button" class="btn btn-outline-secondary" id="pagePermClearBtn"><i class="fa-solid fa-eraser me-1"></i>مسح الكل</button>
                                 <button type="button" class="btn btn-outline-warning" id="pagePermResetBtn"><i class="fa-solid fa-rotate-left me-1"></i>استعادة الافتراضي</button>
                                 <button type="button" class="btn btn-primary" id="pagePermSaveBtn"><i class="fa-solid fa-floppy-disk me-1"></i>حفظ الصلاحيات</button>
                             </div>

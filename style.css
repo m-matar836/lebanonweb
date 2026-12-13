@@ -2822,3 +2822,26 @@ body.sidebar-open {
 #app-splash {
     z-index: 10600 !important;
 }
+
+/* ================================================================
+   صلاحيات قراءة فقط — تعطيل أزرار الحفظ/التعديل في الواجهة
+   ================================================================ */
+#pageAccessReadOnlyBanner {
+    position: sticky;
+    top: 60px;
+    z-index: 1030;
+    border-bottom: 1px solid rgba(180, 120, 0, .25);
+}
+body.page-access-read button[type="submit"],
+body.page-access-read .btn-primary:not(.sidebar-toggle-btn):not([data-allow-readonly]),
+body.page-access-read .btn-success:not([data-allow-readonly]),
+body.page-access-read [data-requires-edit] {
+    pointer-events: none;
+    opacity: .55;
+    filter: grayscale(.15);
+}
+body.page-access-read input:not([type="search"]):not([type="checkbox"]):not([type="radio"]):not([readonly]),
+body.page-access-read select:not([data-allow-readonly]),
+body.page-access-read textarea:not([readonly]) {
+    /* تبقى قابلة للقراءة والنسخ، مع إضعاف مظهر التعديل */
+}

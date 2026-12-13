@@ -1301,6 +1301,7 @@ function doLogin(payload) {
       jobPosition: String(row[5] || '').trim(),
       name: rawName || rawUsername,
       allowedPages: pagePermissionConfig.allowedPages,
+      pageAccess: pagePermissionConfig.pageAccess || {},
       pagePermissionsExplicit: pagePermissionConfig.explicit,
       pagePermissionsFetchedAt: Date.now()
     }};
@@ -3575,19 +3576,85 @@ function assignablePagesForEmployee_(emp) {
 }
 
 function normalizeAssignedPages_(pages, emp) {
+  // توافق خلفي: تُرجع قائمة الصفحات فقط (أي وصول قراءة أو تعديل).
+  return Object.keys(normalizeAssignedPageAccess_(pages, emp));
+}
+
+// مستويات الوصول: read = قراءة فقط، edit = قراءة + تعديل.
+// يقبل الشكل القديم أو الشكل الجديد:
+// - ["reports","history"]  → كلها edit
+// - { reports:"edit", history:"read" }
+// - [{ page:"reports", access:"edit" }, ...]
+function normalizeAccessLevel_(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'read' || v === 'view' || v === 'readonly' || v === 'r') return 'read';
+  if (v === 'edit' || v === 'write' || v === 'full' || v === 'rw' || v === 'e') return 'edit';
+  return '';
+}
+
+function parseRawPageAccess_(raw) {
+  const out = Object.create(null);
+  if (raw == null) return out;
+  if (Array.isArray(raw)) {
+    raw.forEach(item => {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const page = String(item.page || item.route || item.name || '').trim();
+        const level = normalizeAccessLevel_(item.access || item.level || item.permission) || 'edit';
+        if (page) out[page] = level;
+      } else {
+        const page = String(item || '').trim();
+        if (page) out[page] = 'edit';
+      }
+    });
+    return out;
+  }
+  if (typeof raw === 'object') {
+    Object.keys(raw).forEach(page => {
+      const key = String(page || '').trim();
+      if (!key) return;
+      const level = normalizeAccessLevel_(raw[page]) || (raw[page] ? 'edit' : '');
+      if (level) out[key] = level;
+    });
+  }
+  return out;
+}
+
+function normalizeAssignedPageAccess_(pagesOrMap, emp) {
   const allowed = new Set(assignablePagesForEmployee_(emp));
-  const input = Array.isArray(pages) ? pages : [];
-  const seen = new Set();
-  return input.map(v => String(v || '').trim()).filter(v => {
-    if (!allowed.has(v) || seen.has(v)) return false;
-    seen.add(v); return true;
+  const parsed = parseRawPageAccess_(pagesOrMap);
+  const out = Object.create(null);
+  Object.keys(parsed).forEach(page => {
+    if (!allowed.has(page)) return;
+    out[page] = parsed[page] === 'read' ? 'read' : 'edit';
   });
+  return out;
+}
+
+function defaultPageAccessForEmployee_(emp) {
+  const pages = defaultPagesForEmployee_(emp);
+  const out = Object.create(null);
+  pages.forEach(p => { out[p] = 'edit'; });
+  return out;
+}
+
+function pageAccessConfigFromMap_(pageAccess, explicit, updatedAt) {
+  const map = pageAccess && typeof pageAccess === 'object' ? pageAccess : Object.create(null);
+  return {
+    allowedPages: Object.keys(map),
+    pageAccess: map,
+    explicit: !!explicit,
+    updatedAt: updatedAt || ''
+  };
 }
 
 function readUserPagePermissionConfig_(emp, bypassCache) {
   const userId = String(emp && (emp.id || emp.username) || '').trim();
   const role = String(emp && (emp.systemRole || emp.role) || '').trim().toLowerCase();
-  if (role === 'admin') return { allowedPages: APP_PERMISSION_ROUTES_.slice(), explicit: false, updatedAt: '' };
+  if (role === 'admin') {
+    const full = Object.create(null);
+    APP_PERMISSION_ROUTES_.forEach(p => { full[p] = 'edit'; });
+    return pageAccessConfigFromMap_(full, false, '');
+  }
   const key = pagePermissionCacheKey_(userId);
   if (!bypassCache) {
     try {
@@ -3608,22 +3675,32 @@ function readUserPagePermissionConfig_(emp, bypassCache) {
       if (idMatch || usernameMatch) {
         let parsed = [];
         try { parsed = JSON.parse(String(row[hm.allowedPagesJson] || '[]')); } catch (e) { parsed = []; }
-        const normalized = normalizeAssignedPages_(parsed, emp);
-        record = normalized.length
-          ? { allowedPages: normalized, explicit: true, updatedAt: hm.updatedAt == null ? '' : String(row[hm.updatedAt] || '') }
+        const accessMap = normalizeAssignedPageAccess_(parsed, emp);
+        record = Object.keys(accessMap).length
+          ? pageAccessConfigFromMap_(accessMap, true, hm.updatedAt == null ? '' : String(row[hm.updatedAt] || ''))
           : null;
         break;
       }
     }
   }
-  const result = record || { allowedPages: defaultPagesForEmployee_(emp), explicit: false, updatedAt: '' };
+  const result = record || pageAccessConfigFromMap_(defaultPageAccessForEmployee_(emp), false, '');
   try { cache.put(key, JSON.stringify(result), 60); } catch (e) {}
   return result;
 }
 
 function getMyPagePermissions_(emp) {
   const config = readUserPagePermissionConfig_(emp, false);
-  return { status:'success', allowedPages:config.allowedPages, explicit:config.explicit, fetchedAt:Date.now(), role:String(emp.systemRole || '').toLowerCase(), jobPosition:String(emp.jobPosition || ''), username:String(emp.username || ''), id:String(emp.id || '') };
+  return {
+    status:'success',
+    allowedPages: config.allowedPages,
+    pageAccess: config.pageAccess || {},
+    explicit: config.explicit,
+    fetchedAt: Date.now(),
+    role: String(emp.systemRole || '').toLowerCase(),
+    jobPosition: String(emp.jobPosition || ''),
+    username: String(emp.username || ''),
+    id: String(emp.id || '')
+  };
 }
 
 function requireAdminForPagePermissions_(emp) {
@@ -3651,9 +3728,10 @@ function getUserPagePermissionsAdmin_(emp) {
     const raw = Object.prototype.hasOwnProperty.call(records,u.id) ? records[u.id] : records['u:' + String(u.username || '').toLowerCase()];
     const explicit = raw !== undefined;
     const employee = { id:u.id, username:u.username, systemRole:u.systemRole, jobPosition:u.jobPosition };
-    const allowedPages = explicit ? normalizeAssignedPages_(raw, employee) : defaultPagesForEmployee_(employee);
+    const pageAccess = explicit ? normalizeAssignedPageAccess_(raw, employee) : defaultPageAccessForEmployee_(employee);
     return Object.assign({}, u, {
-      allowedPages,
+      allowedPages: Object.keys(pageAccess),
+      pageAccess: pageAccess,
       explicit,
       availablePages: assignablePagesForEmployee_(employee),
       isAdmin: u.systemRole === 'admin'
@@ -3670,8 +3748,11 @@ function saveUserPagePermissions_(payload, emp) {
   const target = getEmployeeByIdOrUsername_(targetId);
   if (!target) throw new Error('الموظف المحدد غير موجود.');
   if (String(target.systemRole).toLowerCase() === 'admin') throw new Error('الحساب الإداري يملك جميع الصفحات ولا يمكن تقييده.');
-  const allowedPages = normalizeAssignedPages_(payload.allowedPages, target);
-  if (!allowedPages.length) throw new Error('يجب السماح بصفحة واحدة على الأقل.');
+  // يقبل pageAccess (خريطة) أو allowedPages (قائمة توافقية → كلها تعديل)
+  const source = payload.pageAccess != null ? payload.pageAccess : payload.allowedPages;
+  const pageAccess = normalizeAssignedPageAccess_(source, target);
+  const allowedPages = Object.keys(pageAccess);
+  if (!allowedPages.length) throw new Error('يجب السماح بصفحة واحدة على الأقل (قراءة أو تعديل).');
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -3691,12 +3772,13 @@ function saveUserPagePermissions_(payload, emp) {
     const row = new Array(sh.getLastColumn()).fill('');
     row[hm.userId] = String(target.id || target.username);
     row[hm.username] = String(target.username || '');
-    row[hm.allowedPagesJson] = JSON.stringify(allowedPages);
+    // نخزّن خريطة المستويات: { page: "read"|"edit" }
+    row[hm.allowedPagesJson] = JSON.stringify(pageAccess);
     row[hm.updatedAt] = new Date();
     row[hm.updatedBy] = String(emp.username || emp.name || 'admin');
     sh.getRange(rowNum,1,1,row.length).setValues([row]);
     try { cache.remove(pagePermissionCacheKey_(target.id || target.username)); } catch (e) {}
-    return { status:'success', message:'تم حفظ صلاحيات الموظف «' + (target.name || target.username) + '».', allowedPages };
+    return { status:'success', message:'تم حفظ صلاحيات الموظف «' + (target.name || target.username) + '».', allowedPages, pageAccess };
   } finally { lock.releaseLock(); }
 }
 
@@ -3965,8 +4047,19 @@ function assertPagePermissionForAction_(method, action, emp) {
     throw new Error('هذه الصفحة متاحة للإداري فقط.');
   }
   const config = readUserPagePermissionConfig_(emp, false);
-  if (!routes.some(route => config.allowedPages.indexOf(route) !== -1)) {
-    throw new Error('ليس لديك صلاحية الوصول إلى هذه الصفحة. راجع مدير النظام لتعديل صلاحياتك.');
+  const access = config.pageAccess || {};
+  const methodUpper = String(method || '').toUpperCase();
+  const needsEdit = methodUpper === 'POST';
+  const hasAccess = routes.some(route => {
+    const level = access[route] || (config.allowedPages.indexOf(route) !== -1 ? 'edit' : '');
+    if (!level) return false;
+    if (needsEdit) return level === 'edit';
+    return level === 'read' || level === 'edit';
+  });
+  if (!hasAccess) {
+    throw new Error(needsEdit
+      ? 'ليس لديك صلاحية التعديل على هذه الصفحة (قراءة فقط). راجع مدير النظام.'
+      : 'ليس لديك صلاحية الوصول إلى هذه الصفحة. راجع مدير النظام لتعديل صلاحياتك.');
   }
   return true;
 }

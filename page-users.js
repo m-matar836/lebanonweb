@@ -49,10 +49,17 @@ async function handleUsersPage() {
     }
 
     function renderUsers() {
+        // فلتر جزئي: أي جزء من الاسم أو اسم الدخول أو المهمة أو المدير
         const q = String(searchInput?.value || '').trim().toLowerCase();
-        const filtered = users.filter(u => !q || String(u.name || '').toLowerCase().includes(q) || String(u.username || '').toLowerCase().includes(q));
+        const filtered = users.filter(u => {
+            if (!q) return true;
+            const hay = [u.name, u.username, u.role, u.jobPosition, u.mgr, u.systemRole]
+                .map(v => String(v || '').toLowerCase())
+                .join(' ');
+            return hay.includes(q);
+        });
         if (!filtered.length) {
-            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">لا توجد نتائج</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">لا توجد نتائج مطابقة للبحث</td></tr>`;
             return;
         }
         const me = currentUser();

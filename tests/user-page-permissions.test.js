@@ -38,12 +38,23 @@ const constants = `const APP_PERMISSION_ROUTES_ = ['reports','expenses','history
 const pureFunctions = [
   extractFunction(code, 'defaultPagesForEmployee_'),
   extractFunction(code, 'assignablePagesForEmployee_'),
+  extractFunction(code, 'normalizeAccessLevel_'),
+  extractFunction(code, 'parseRawPageAccess_'),
+  extractFunction(code, 'normalizeAssignedPageAccess_'),
   extractFunction(code, 'normalizeAssignedPages_'),
   extractFunction(code, 'pageRoutesForAction_'),
   extractFunction(code, 'assertPagePermissionForAction_')
 ].join('\n');
 const sandbox = {};
-vm.runInNewContext(`${constants}\n${pureFunctions}\nglobalThis.rules={defaultPagesForEmployee_,assignablePagesForEmployee_,normalizeAssignedPages_,pageRoutesForAction_,assertPagePermissionForAction_};`, sandbox);
+vm.runInNewContext(`
+${constants}
+function readUserPagePermissionConfig_(emp) {
+  if (typeof globalThis.__mockPagePermConfig === 'function') return globalThis.__mockPagePermConfig(emp);
+  return { allowedPages: ['reports'], pageAccess: { reports: 'edit' }, explicit: true };
+}
+${pureFunctions}
+globalThis.rules={defaultPagesForEmployee_,assignablePagesForEmployee_,normalizeAssignedPages_,normalizeAssignedPageAccess_,pageRoutesForAction_,assertPagePermissionForAction_};
+`, sandbox);
 const rules = sandbox.rules;
 
 const clientSandbox = {};
@@ -51,9 +62,11 @@ const clientPure = [
   extractFunction(core, 'normalizedUserRole'),
   extractFunction(core, 'isPromoterAccount'),
   extractFunction(core, 'defaultClientPagesForUser'),
-  extractFunction(core, 'userCanAccessAppPage')
+  extractFunction(core, 'normalizeClientPageAccessMap'),
+  extractFunction(core, 'userCanAccessAppPage'),
+  extractFunction(core, 'userCanEditAppPage')
 ].join('\n');
-vm.runInNewContext(`${clientPure}\nglobalThis.clientRules={normalizedUserRole,isPromoterAccount,defaultClientPagesForUser,userCanAccessAppPage};`, clientSandbox);
+vm.runInNewContext(`${clientPure}\nglobalThis.clientRules={normalizedUserRole,isPromoterAccount,defaultClientPagesForUser,normalizeClientPageAccessMap,userCanAccessAppPage,userCanEditAppPage};`, clientSandbox);
 const clientRules = clientSandbox.clientRules;
 
  test('default permissions preserve existing role behavior', () => {
@@ -107,11 +120,42 @@ test('client navigation honours custom grants while preserving admin and default
 });
 
 test('server page guard permits assigned routes, blocks unassigned routes, and keeps admins unrestricted', () => {
-  sandbox.readUserPagePermissionConfig_ = () => ({ allowedPages: ['reports'], explicit: true });
+  sandbox.__mockPagePermConfig = () => ({ allowedPages: ['reports'], pageAccess: { reports: 'edit' }, explicit: true });
   assert.equal(rules.assertPagePermissionForAction_('GET', 'getReports', { systemRole: 'user' }), true);
   assert.throws(() => rules.assertPagePermissionForAction_('GET', 'getSalaryAdvances', { systemRole: 'user' }), /ليس لديك صلاحية/);
   assert.equal(rules.assertPagePermissionForAction_('GET', 'getUsersAdmin', { systemRole: 'admin' }), true);
   assert.equal(rules.assertPagePermissionForAction_('POST', 'saveUserPagePermissions', { systemRole: 'admin' }), true);
+});
+
+test('read-only page access blocks write actions but allows reads', () => {
+  sandbox.__mockPagePermConfig = () => ({ allowedPages: ['reports'], pageAccess: { reports: 'read' }, explicit: true });
+  assert.equal(rules.assertPagePermissionForAction_('GET', 'getReports', { systemRole: 'user' }), true);
+  assert.throws(() => rules.assertPagePermissionForAction_('POST', 'submitReport', { systemRole: 'user' }), /صلاحية التعديل|قراءة فقط/);
+});
+
+test('page access map accepts legacy array and new object formats', () => {
+  const fromArray = rules.normalizeAssignedPageAccess_(['reports', 'salary', 'dashboard'], { systemRole: 'user' });
+  assert.equal(fromArray.reports, 'edit');
+  assert.equal(fromArray.salary, 'edit');
+  assert.equal(fromArray.dashboard, undefined);
+  const fromObject = rules.normalizeAssignedPageAccess_({ reports: 'read', salary: 'edit', dashboard: 'edit' }, { systemRole: 'user' });
+  assert.equal(fromObject.reports, 'read');
+  assert.equal(fromObject.salary, 'edit');
+  assert.equal(fromObject.dashboard, undefined);
+});
+
+test('client distinguishes read vs edit page access', () => {
+  const reader = { role: 'user', allowedPages: ['reports', 'history'], pageAccess: { reports: 'read', history: 'edit' } };
+  assert.equal(clientRules.userCanAccessAppPage(reader, 'reports'), true);
+  assert.equal(clientRules.userCanEditAppPage(reader, 'reports'), false);
+  assert.equal(clientRules.userCanEditAppPage(reader, 'history'), true);
+});
+
+test('employee name filter exists on permissions page and supports partial match wiring', () => {
+  assert.match(html, /id="pagePermEmployeeFilter"/);
+  assert.match(ui, /pagePermEmployeeFilter/);
+  assert.match(ui, /employeeMatchesFilter/);
+  assert.match(ui, /includes\(q\)/);
 });
 
 test('server enforces permissions before dispatching GET and POST actions', () => {
