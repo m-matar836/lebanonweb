@@ -33,8 +33,8 @@ test('boot fallback reveals login instead of leaving a white screen if scripts f
   assert.match(index, /20000/);
 });
 
-test('permission refresh has a bounded timeout while normal API calls keep their original timeout', () => {
-  assert.match(core, /action === 'getMyPagePermissions' \? 12000 : 120000/);
+test('permission refresh has a bounded timeout while normal API calls keep a 30s timeout', () => {
+  assert.match(core, /action === 'getMyPagePermissions' \? 12000 : 30000/);
   assert.match(core, /controller\.abort\(\)/);
 });
 

@@ -343,6 +343,45 @@ function unauthorizedError_(message) {
   return err;
 }
 
+// إخفاء تفاصيل الأخطاء الداخلية عن العميل — يمنع تسريب مسارات الملفات,
+// أسماء الأوراق، أو تفاصيل المنطق الداخلي عبر استجابات API.
+function sanitizeError_(err) {
+  const isSafe = err && (err.code === 'unauthorized' || err.code === 'rate_limit');
+  return {
+    status: 'error',
+    code: isSafe ? (err.code || '') : '',
+    message: isSafe ? (err.message || 'خطأ في المصادقة') : 'حدث خطأ أثناء معالجة الطلب. يرجى المحاولة مرة أخرى.'
+  };
+}
+
+// ===============================================================
+// تحديد المعدل الأساسي (Rate Limiting) — يمنع إغراق الخادم بطلبات متكررة.
+// 60 طلباً في الدقيقة لكل معرّف (توكن أو 'anon' للطلبات غير الموثقة).
+// ===============================================================
+const RATE_LIMIT_WINDOW_MS = 60000;
+const RATE_LIMIT_MAX_REQUESTS = 60;
+
+function checkRateLimit_(identifier) {
+  const key = 'rate_' + String(identifier || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const now = Date.now();
+  let windowData = null;
+  try {
+    const raw = SESSION_STORE_.get(key);
+    windowData = raw ? JSON.parse(raw) : { start: now, count: 0 };
+  } catch (e) { windowData = { start: now, count: 0 }; }
+  if (now - windowData.start > RATE_LIMIT_WINDOW_MS) {
+    windowData = { start: now, count: 0 };
+  }
+  windowData.count++;
+  if (windowData.count > RATE_LIMIT_MAX_REQUESTS) {
+    const err = unauthorizedError_('عديد الطلبات — يرجى الانتظار قليلاً ثم المحاولة مرة أخرى');
+    err.code = 'rate_limit';
+    throw err;
+  }
+  try { SESSION_STORE_.put(key, JSON.stringify(windowData), 120); } catch (e) {}
+  return true;
+}
+
 // قراءة صف الموظف من ملف Employees — المصدر الموثوق للهوية والدور والمنصب.
 function getEmployeeByIdOrUsername_(value) {
   const v = String(value || '').trim();
@@ -504,6 +543,10 @@ function doGet(e) {
     // أن الشيت تغيّر قبل أن يملك جلسة، وإلا كان دخوله التالي يقرأ بيانات قديمة.
     // لا يُعيد سوى رقم إصدار، فلا يسرّ بيانات.
     if (action === "getDataVersion") return createJsonResponse(getDataVersion());
+    // تحديد المعدل لطلبات GET الموثقة
+    if (action !== "getDataVersion") {
+        checkRateLimit_('get_' + (e.parameter.token || 'anon'));
+    }
     // V67: كل أفعال GET تتطلب جلسة موثّقة؛ الهوية والدور من ملف Employees على الخادم.
     const emp = authenticateRequest_(e.parameter.token);
     assertPagePermissionForAction_('GET', action, emp);
@@ -544,7 +587,7 @@ function doGet(e) {
     }
     return createJsonResponse(response);
   } catch (err) {
-    return createJsonResponse({status:"error", code:err.code||'', message:err.message});
+    return createJsonResponse(sanitizeError_(err));
   }
 }
 
@@ -562,6 +605,14 @@ function doPost(e) {
       response = {status:"success"};
     } else {
       const raw = request.payload || {};
+      // التحقق العام من صحة الطلب الوارد
+      if (!raw || typeof raw !== 'object') {
+        throw unauthorizedError_('صيغة طلب غير صالحة');
+      }
+      // تحديد المعدل لطلبات POST (باستثناء تسجيل الدخول الذي لديه حماية منفصلة)
+      if (action !== "doLogin") {
+          checkRateLimit_('post_' + (raw.token || 'anon'));
+      }
       // V67: هوية ودور موثّقان من ملف Employees — نستبدل أي قيم يرسلها العميل.
       const emp = authenticateRequest_(raw.token);
       assertPagePermissionForAction_('POST', action, emp);
@@ -783,15 +834,11 @@ function doPost(e) {
     return createJsonResponse(response);
 
   } catch (err) {
-    return createJsonResponse({
-      status: "error",
-      code: err.code || '',
-      message: err.message
-    });
+    return createJsonResponse(sanitizeError_(err));
   }
 }
 
-    function createJsonResponse(data) {
+function createJsonResponse(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
 }
 

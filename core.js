@@ -151,7 +151,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxdGoYC_9KLdIffoWeqQx4WVit6NjRxfa0kntgw3iqJP2rrWoeLb1KtN_rzIoMi-dd_/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_nNmC-H4bLqT2W48ywN8Z5GlDfXq4DntS3HQ8IoZU5S5yubnMYxr7-gWGvm6Db4c6/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -161,6 +161,7 @@ const reportToEditKey = () => ownerScopedKey('reportToEdit');
 let memoryDbCache = null;
 let memoryReportsCache = null;
 let dbBgRefreshInProgress = false;
+let getDbInflight = null; // يمنع طلبات getInitialData المكررة عندما تنتقل بين صفحات متعددة بسرعة
 
 // ===================================================================
 //      AJAX LAYER (jQuery) + SHARED REPORTS CACHE — تحسين السرعة
@@ -681,9 +682,8 @@ function apiGet(action, params = {}) {
     if (csrfToken) query.set('csrfToken', csrfToken);
     query.set('_', String(Date.now()));
     const url = `${SCRIPT_URL}?${query.toString()}`;
-    // صلاحيات الإقلاع يجب ألا تحبس الشاشة البيضاء لمدة دقيقتين إذا تعذر اتصال Apps Script.
-    // باقي الطلبات تحتفظ بمهلة v114 الأصلية.
-    const requestTimeoutMs = action === 'getMyPagePermissions' ? 12000 : 120000;
+    // مهلة افتراضية 30 ثانية — كافية لمعظم طلبات Apps Script، ولا تترك المتصفح معلقاً دقيقتين عند بطء الخادم.
+    const requestTimeoutMs = action === 'getMyPagePermissions' ? 12000 : 30000;
     let req;
     if (!window.jQuery) {
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -695,7 +695,7 @@ function apiGet(action, params = {}) {
         req = $.ajax({ url, method: 'GET', dataType: 'json', cache: false, timeout: requestTimeoutMs })
             .then(d => d, x => { throw new Error((x && (x.statusText || x.responseText)) || 'خطأ في الاتصال'); });
     }
-    return req.then(d => { detectAuthFailure(d); return d; });
+    return req.then(d => { detectAuthFailure(d); return d; }, x => { throw new Error(formatNetworkError(x)); });
 }
 
 // POST عبر jQuery (مع احتياطي fetch).
@@ -713,9 +713,9 @@ function apiPost(action, payload = {}) {
     }
     return $.ajax({
         url: SCRIPT_URL, method: 'POST', dataType: 'json',
-        contentType: 'text/plain;charset=utf-8', timeout: 120000,
+        contentType: 'text/plain;charset=utf-8', timeout: 30000,
         data: JSON.stringify({ action, payload: data })
-    }).then(d => { detectAuthFailure(d); return d; }, x => { throw new Error((x && (x.statusText || x.responseText)) || 'خطأ في الاتصال'); });
+    }).then(d => { detectAuthFailure(d); return d; }, x => { throw new Error(formatNetworkError(x)); });
 }
 
 // -------------------------------------------------------------------
@@ -1413,6 +1413,98 @@ const viewActivators = {};
 const viewMounted = {};
 let currentRoute = null;
 
+// ===================================================================
+// مؤشر تحميل التنقل بين التبويبات — يظهر عندما ينتقل المستخدم بين الصفحات
+// وتستغرق بيانات الصفحة وقتاً في الوصول، حتى لا يبدو الموقع معطلاً.
+// ===================================================================
+let navLoadingEl = null;
+const NAV_LOADING_DELAY_MS = 250; // لا نظهر المؤشر للتنقلات الفورية جداً
+let navLoadingTimer = null;
+function showNavLoading() {
+    if (navLoadingTimer) return; // التنقل سيكتمل قبل أن يظهر المؤشر
+    navLoadingTimer = setTimeout(() => {
+        if (!navLoadingEl) {
+            navLoadingEl = document.createElement('div');
+            navLoadingEl.id = 'nav-loading-indicator';
+            navLoadingEl.style.cssText = `
+                position:fixed;top:0;right:0;left:0;height:4px;
+                background:linear-gradient(90deg, var(--primary-2, #6366f1), var(--primary, #4f46e5));
+                z-index:10000;transform:scaleX(0);transform-origin:right;
+                transition:transform .25s ease, opacity .2s ease;
+            `;
+            document.documentElement.appendChild(navLoadingEl);
+        }
+        requestAnimationFrame(() => {
+            if (navLoadingEl) navLoadingEl.style.transform = 'scaleX(1)';
+        });
+    }, NAV_LOADING_DELAY_MS);
+}
+function hideNavLoading() {
+    if (navLoadingTimer) { clearTimeout(navLoadingTimer); navLoadingTimer = null; }
+    if (navLoadingEl) {
+        navLoadingEl.style.transform = 'scaleX(0)';
+        setTimeout(() => { if (navLoadingEl && navLoadingEl.parentNode) navLoadingEl.remove(); navLoadingEl = null; }, 250);
+    }
+}
+
+// ===================================================================
+// حالة تحميل داخل كل صفحة — تظهر عندما تكون بيانات الصفحة جارية في الخلفية
+// ولا تمنع ظهور واجهة الصفحة نفسها.
+// ===================================================================
+let pageLoadingEl = null;
+function showPageLoading() {
+    if (pageLoadingEl) return;
+    pageLoadingEl = document.createElement('div');
+    pageLoadingEl.id = 'page-loading-indicator';
+    pageLoadingEl.style.cssText = `
+        position:fixed;top:4px;right:0;left:0;height:3px;
+        background:linear-gradient(90deg, var(--primary-2, #6366f1), var(--primary, #4f46e5));
+        z-index:10001;transform:scaleX(0);transform-origin:right;
+        transition:transform .2s ease;
+    `;
+    document.documentElement.appendChild(pageLoadingEl);
+    requestAnimationFrame(() => { if (pageLoadingEl) pageLoadingEl.style.transform = 'scaleX(1)'; });
+}
+function hidePageLoading() {
+    if (pageLoadingEl) {
+        pageLoadingEl.style.transform = 'scaleX(0)';
+        setTimeout(() => { if (pageLoadingEl && pageLoadingEl.parentNode) pageLoadingEl.remove(); pageLoadingEl = null; }, 200);
+    }
+}
+
+// ===================================================================
+// إشعار Toast موحد — متاح لكل الصفحات عبر window.showToast.
+// يُعرض في الأسفل وسط الشاشة ويختفي تلقائياً.
+// ===================================================================
+window.showToast = function (message, isError = false, durationMs = 3500) {
+    const container = document.getElementById('toast-notification');
+    const messageEl = container ? container.querySelector('.toast-message') : null;
+    if (!container || !messageEl) return;
+    messageEl.textContent = String(message ?? '');
+    messageEl.classList.toggle('error', isError === true);
+    container.classList.add('show');
+    clearTimeout(container.dataset.toastTimer);
+    container.dataset.toastTimer = setTimeout(() => {
+        container.classList.remove('show');
+    }, Number(durationMs) || 3500);
+};
+
+// ===================================================================
+// رسائل أخطاء شبكة موحدة — تُترجم أخطاء fetch/Ajax إلى رسائل عربية واضحة.
+// ===================================================================
+function formatNetworkError(error) {
+    if (!error) return 'حدث خطأ غير متوقع.';
+    const msg = String(error.message || error || '');
+    if (error.name === 'AbortError' || msg.includes('aborted')) return 'انتهت مهلة الاتصال. يرجى المحاولة مرة أخرى.';
+    if (msg.includes('Failed to fetch') || msg.includes('network')) return 'لا يوجد اتصال بالإنترنت. تأكد من اتصالك وحاول مرة أخرى.';
+    if (msg.includes('HTTP 401') || msg.includes('401')) return 'انتهت جلسة الدخول. يرجى تسجيل الدخول مرة أخرى.';
+    if (msg.includes('HTTP 403') || msg.includes('403')) return 'غير مصرح لك بتنفيذ هذا الإجراء.';
+    if (msg.includes('HTTP 429') || msg.includes('429')) return 'عديد الطلبات. يرجى الانتظار قليلاً ثم المحاولة.';
+    if (msg.includes('HTTP 500') || msg.includes('500')) return 'خطأ في الخادم. يرجى المحاولة لاحقاً.';
+    if (msg.includes('HTTP')) return 'خطأ في الاتصال بالخادم. يرجى المحاولة مرة أخرى.';
+    return msg || 'حدث خطأ غير متوقع.';
+}
+
 // تسجيل دالة تهيئة كل شاشة (تُنفَّذ مرة واحدة عند أول فتح للشاشة).
 function registerView(route, activator) { viewActivators[route] = activator; }
 
@@ -1606,11 +1698,14 @@ function runActivator(route) {
                         window.dispatchEvent(new CustomEvent('spaViewRevisited', {
                             detail: { route, allowRefresh, cooldownMs: cooldown, lastRefreshAt: previousRefresh }
                         }));
+                        hidePageLoading();
                         return;
                     }
                     viewMounted[route] = true;
                     routeDataRefreshAt[route] = Date.now();
+                    showPageLoading();
                     await fn();
+                    hidePageLoading();
                 } catch (error) {
                     console.error('Page activation failed:', route, error);
                     const viewId = SPA_ROUTES[route];
@@ -1706,12 +1801,14 @@ function replaceRouteHash(route) {
     } catch (e) { location.hash = nextHash; }
 }
 
-function activateRoute() {
-    let route = routeFromHash();
-    const user = getStoredUser();
-    const prevRoute = currentRoute;
+async function activateRoute() {
+    showNavLoading();
+    try {
+        let route = routeFromHash();
+        const user = getStoredUser();
+        const prevRoute = currentRoute;
 
-    // تحديث الصلاحيات بالخلفية: لا نوقف التنقل بانتظار Apps Script.
+        // تحديث الصلاحيات بالخلفية: لا نوقف التنقل بانتظار Apps Script.
     // نستخدم الصلاحيات المخزنة فوراً، ثم نراجع المسار المطلوب بعد وصول الصلاحيات الأحدث.
     if (user && route !== 'login' && (!Array.isArray(user.allowedPages) || Date.now() - Number(user.pagePermissionsFetchedAt || 0) >= 60000)) {
         pendingPermissionRoute = route;
@@ -1771,7 +1868,7 @@ function activateRoute() {
 
     if (document.title !== SPA_TITLES[route]) document.title = SPA_TITLES[route] || 'لوحة التحكم';
 
-    if (isLogin) { runActivator('login'); return; }
+    if (isLogin) { await runActivator('login'); return; }
 
     // التنقل الفعلي بين الشاشات = المستخدم رأى الإشعارات الظاهرة، فتختفي من الشريط.
     // لا نُطبق هذا عند الإقلاع الأول (prev فارغ) حتى لا يمسح الشريط قبل أن يُرسم.
@@ -1788,13 +1885,16 @@ function activateRoute() {
         if (scrollId) { sessionStorage.removeItem('spaScrollReportId'); window.__spaPendingScrollId = scrollId; }
     }
 
-    runActivator(route);
+    await runActivator(route);
     window.scrollTo(0, 0);
     // إغلاق قائمة الأزرار على الجوال بعد التنقل.
     try {
         const nav = document.getElementById('mainNav');
         if (nav) bootstrap.Collapse.getOrCreateInstance(nav)?.hide();
     } catch (e) {}
+    } finally {
+        hideNavLoading();
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1860,22 +1960,29 @@ async function getDbData() {
         return memoryDbCache;
     }
 
-    try {
-        const dbData = await apiGet('getInitialData', { v: APP_DB_VERSION });
-        if (dbData.status === 'error') throw new Error(dbData.message || 'API error');
-        memoryDbCache = dbData;
-        localStorage.setItem(DB_KEY, JSON.stringify(dbData));
-        localStorage.setItem(TS_KEY, Date.now());
-        try { if (typeof setAppCurrencyFromSettings === 'function') setAppCurrencyFromSettings(dbData); } catch (e) {}
-        return dbData;
-    } catch (error) {
-        if (cachedDB) {
-            console.warn('Using cached DB because network request failed:', error);
-            memoryDbCache = JSON.parse(cachedDB);
-            return memoryDbCache;
+    if (getDbInflight) return getDbInflight;
+    const dbPromise = (async () => {
+        try {
+            const dbData = await apiGet('getInitialData', { v: APP_DB_VERSION });
+            if (dbData.status === 'error') throw new Error(dbData.message || 'API error');
+            memoryDbCache = dbData;
+            localStorage.setItem(DB_KEY, JSON.stringify(dbData));
+            localStorage.setItem(TS_KEY, Date.now());
+            try { if (typeof setAppCurrencyFromSettings === 'function') setAppCurrencyFromSettings(dbData); } catch (e) {}
+            return dbData;
+        } catch (error) {
+            if (cachedDB) {
+                console.warn('استخدام الكاش المحلي لأن طلب الشبكة فشل:', error);
+                memoryDbCache = JSON.parse(cachedDB);
+                return memoryDbCache;
+            }
+            throw error;
+        } finally {
+            getDbInflight = null;
         }
-        throw error;
-    }
+    })();
+    getDbInflight = dbPromise;
+    return dbPromise;
 }
 
 // ===================================================================

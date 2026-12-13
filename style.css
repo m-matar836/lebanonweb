@@ -2422,3 +2422,48 @@ tbody tr td[colspan]::before {
     box-shadow: 0 0 0 1px rgba(13, 110, 253, .08);
 }
 .page-permission-option input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
+
+/* ================================================================
+   V124 — Performance optimizations
+   يهدف هذا القسم إلى تحسين وقت العرض الأول والتمرير على الجوال.
+   ================================================================ */
+
+/* تأجيل رسم الأجزاء غير المرئية من الصفحات الطويلة (السجل، التقارير، الحركة).
+   هذا يقلل من وقت الرسم الأولي ويحافظ على سلاسة التمرير. */
+#view-history .history-card,
+#view-reports .form-card,
+#view-movement .form-card,
+#view-attendance .history-card,
+#view-salary .card {
+    content-visibility: auto;
+    contain-intrinsic-size: 100px 400px;
+}
+
+/* تحسين أداء التمرير على الجوال — منع التتبع غير الضروري للتأثيرات. */
+@media (hover: none) {
+    .form-card:hover,
+    .history-card:hover,
+    .card:hover,
+    .kpi-card:hover,
+    .complaints-card:hover {
+        transform: none !important;
+        box-shadow: var(--shadow-sm) !important;
+    }
+}
+
+/* تقليل إعادة الرسم لل줄ير المتحركة عند التحميل الأول. */
+#app-splash,
+.login-form {
+    will-change: transform, opacity;
+}
+
+/* تقليل حجم منطقة اللمس المستهدفة للأزرار على الشاشات الصغيرة دون التأثير على الماوس. */
+@media (pointer: coarse) {
+    .btn { min-height: 48px; }
+    .form-control, .form-select { min-height: 48px; }
+}
+
+/* تحسين عرض الخط أثناء التحميل (النظام يتعامل مع font-display عبر Google Fonts API). */
+body {
+    font-display: swap;
+}

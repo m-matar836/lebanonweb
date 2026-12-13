@@ -1725,7 +1725,7 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
                     editId = '';
                     window.__spaPendingEditId = null;
                     sessionStorage.removeItem(reportToEditKey());
-                    syncEditSubmitButton('<i class="fa-solid fa-paper-plane"></i> إرسال التقرير', false);
+                    syncEditSubmitButton('<i class="fa-solid fa-paper-plane"></i> إرسال التقرير وإضافة آخر', false);
                     if (submitAndAddAnotherBtn) {
                         submitAndAddAnotherBtn.style.display = '';
                         submitAndAddAnotherBtn.disabled = false;
@@ -2413,7 +2413,7 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
             sessionStorage.removeItem(reportToEditKey());
         }
         try {
-            syncEditSubmitButton('<i class="fa-solid fa-paper-plane"></i> إرسال التقرير', false);
+            syncEditSubmitButton('<i class="fa-solid fa-paper-plane"></i> إرسال التقرير وإضافة آخر', false);
             if (submitAndAddAnotherBtn) {
                 submitAndAddAnotherBtn.style.display = '';
                 submitAndAddAnotherBtn.disabled = false;
