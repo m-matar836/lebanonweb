@@ -575,7 +575,7 @@ function doGet(e) {
       case "getUsers": response = getUsersAdmin(emp); break;
       // V70.1: accepts the action name actually sent by page-users.js.
       case "getUsersAdmin": response = getUsersAdmin(emp); break;
-      case "getMyPagePermissions": response = getMyPagePermissions_(emp); break;
+      case "getMyPagePermissions": response = getMyPagePermissions_(emp, e.parameter || {}); break;
       case "getUserPagePermissionsAdmin": response = getUserPagePermissionsAdmin_(emp); break;
       case "getNotifications": response = getNotifications_(emp, e.parameter.limit); break;
       // مصاريف دمشق وريفها (ورقة لكل يوم).
@@ -3647,6 +3647,27 @@ function pageAccessConfigFromMap_(pageAccess, explicit, updatedAt) {
   };
 }
 
+function pagePermissionsRevisionKey_() { return 'page_perm_global_rev_v1'; }
+
+function getPagePermissionsRevision_() {
+  try { return Number(cache.get(pagePermissionsRevisionKey_()) || 0) || 0; } catch (e) { return 0; }
+}
+
+function bumpPagePermissionsRevision_() {
+  let rev = 0;
+  try {
+    rev = (Number(cache.get(pagePermissionsRevisionKey_()) || 0) || 0) + 1;
+    cache.put(pagePermissionsRevisionKey_(), String(rev), 21600); // 6 ساعات
+  } catch (e) { rev = Date.now(); }
+  return rev;
+}
+
+function pageAccessFingerprint_(pageAccess, explicit) {
+  const map = pageAccess && typeof pageAccess === 'object' ? pageAccess : {};
+  const keys = Object.keys(map).sort();
+  return (explicit ? '1|' : '0|') + keys.map(k => k + ':' + map[k]).join(',');
+}
+
 function clearUserPagePermissionCache_(empOrId) {
   const ids = [];
   if (empOrId && typeof empOrId === 'object') {
@@ -3663,6 +3684,8 @@ function clearUserPagePermissionCache_(empOrId) {
     try { cache.remove(pagePermissionCacheKey_(id)); } catch (e) {}
     try { cache.remove(pagePermissionCacheKey_(String(id).toLowerCase())); } catch (e) {}
   });
+  // رفع رقم المراجعة العالمي → العملاء يعلمون فوراً أن شيئاً تغيّر
+  bumpPagePermissionsRevision_();
 }
 
 function readUserPagePermissionConfig_(emp, bypassCache) {
@@ -3710,19 +3733,40 @@ function readUserPagePermissionConfig_(emp, bypassCache) {
   const result = foundExplicitRow && record
     ? record
     : pageAccessConfigFromMap_(defaultPageAccessForEmployee_(emp), false, '');
-  // كاش قصير جداً (5 ثوانٍ) حتى تظهر منحة/سحب الصلاحية فوراً للمستخدم
-  try { cache.put(key, JSON.stringify(result), 5); } catch (e) {}
+  // كاش أطول (90 ثانية): الإبطال يتم فوراً عند الحفظ عبر clearUserPagePermissionCache_
+  try { cache.put(key, JSON.stringify(result), 90); } catch (e) {}
   return result;
 }
 
-function getMyPagePermissions_(emp) {
-  // دائماً نتجاوز الكاش هنا حتى تُطبَّق تغييرات الأدمن فوراً
-  const config = readUserPagePermissionConfig_(emp, true);
+function getMyPagePermissions_(emp, params) {
+  params = params || {};
+  const serverRev = getPagePermissionsRevision_();
+  const clientRev = Number(params.permRev || params.rev || 0) || 0;
+  const clientFp = String(params.fp || params.fingerprint || '').trim();
+
+  // مسار سريع: لا قراءة شيت إذا رقم المراجعة + البصمة لم يتغيّرا
+  if (clientRev > 0 && clientRev === serverRev && clientFp) {
+    return {
+      status: 'success',
+      unchanged: true,
+      permRev: serverRev,
+      fingerprint: clientFp,
+      fetchedAt: Date.now()
+    };
+  }
+
+  // استخدم كاش المستخدم (يُمسَح فوراً عند حفظ الأدمن) — لا قراءة شيت في كل نبضة
+  const config = readUserPagePermissionConfig_(emp, false);
+  const pageAccess = config.pageAccess || {};
+  const fingerprint = pageAccessFingerprint_(pageAccess, config.explicit);
   return {
-    status:'success',
+    status: 'success',
+    unchanged: false,
     allowedPages: config.allowedPages,
-    pageAccess: config.pageAccess || {},
+    pageAccess: pageAccess,
     explicit: config.explicit,
+    permRev: serverRev,
+    fingerprint: fingerprint,
     fetchedAt: Date.now(),
     role: String(emp.systemRole || '').toLowerCase(),
     jobPosition: String(emp.jobPosition || ''),

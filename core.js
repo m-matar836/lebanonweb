@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzwFg-OamOs5DhMnB7uXw7c1qB74LpCxdKrXyEtdXVmSuN3fzCW_7aG4Nla-OOLdCQS/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxBW3rczZT1EMdJlV494-lRIBjM92digr5Yfd08m2ZN_Fo2aZiJlFzLicQZA4A2r_32/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1435,8 +1435,9 @@ function persistCurrentUserRecord(user) {
 }
 
 let pagePermissionsRefreshPromise = null;
-// مدة قصيرة جداً حتى تُمنح/تُسحب الصلاحية فوراً بعد حفظ الأدمن
-const PAGE_PERMISSIONS_CLIENT_TTL_MS = 3000;
+// نبضة خفيفة: معظم الردود «unchanged» بدون قراءة شيت
+const PAGE_PERMISSIONS_CLIENT_TTL_MS = 12000;
+const PAGE_PERMISSIONS_POLL_MS = 20000;
 
 function ensurePagePermissionsFresh(user, options) {
     const force = !!(options && options.force);
@@ -1445,13 +1446,33 @@ function ensurePagePermissionsFresh(user, options) {
         return Promise.resolve(user);
     }
     if (pagePermissionsRefreshPromise) return pagePermissionsRefreshPromise;
-    pagePermissionsRefreshPromise = apiGet('getMyPagePermissions', {}).then(result => {
-        if (!result || result.status !== 'success' || !Array.isArray(result.allowedPages)) throw new Error(result?.message || 'تعذر تحميل صلاحيات الصفحات');
+
+    const query = {};
+    if (user && user.permRev != null) query.permRev = user.permRev;
+    if (user && user.pagePermissionsFingerprint) query.fp = user.pagePermissionsFingerprint;
+
+    pagePermissionsRefreshPromise = apiGet('getMyPagePermissions', query).then(result => {
+        if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر تحميل صلاحيات الصفحات');
         const latest = getStoredUser();
-        // لا نعيد كتابة جلسة قديمة إذا انتهت صلاحيتها أثناء الطلب.
         if (!latest || authExpiryHandled) return null;
+
+        // مسار سريع: لا تغيير — حدّث الطابع الزمني فقط
+        if (result.unchanged) {
+            latest.pagePermissionsFetchedAt = Number(result.fetchedAt) || Date.now();
+            if (result.permRev != null) latest.permRev = Number(result.permRev) || latest.permRev;
+            if (result.fingerprint) latest.pagePermissionsFingerprint = String(result.fingerprint);
+            persistCurrentUserRecord(latest);
+            return latest;
+        }
+
+        if (!Array.isArray(result.allowedPages) && !(result.pageAccess && typeof result.pageAccess === 'object')) {
+            throw new Error(result?.message || 'تعذر تحميل صلاحيات الصفحات');
+        }
+
         const prevPages = Array.isArray(latest.allowedPages) ? latest.allowedPages.slice().sort().join(',') : '';
-        // خريطة المستويات مصدر الحقيقة: allowedPages تُشتق منها فقط
+        const prevAccess = latest.pageAccess && typeof latest.pageAccess === 'object'
+            ? JSON.stringify(latest.pageAccess) : '';
+
         latest.pageAccess = result.pageAccess && typeof result.pageAccess === 'object' && !Array.isArray(result.pageAccess)
             ? result.pageAccess
             : {};
@@ -1460,7 +1481,6 @@ function ensurePagePermissionsFresh(user, options) {
             latest.allowedPages = Object.keys(latest.pageAccess);
         } else if (Array.isArray(result.allowedPages)) {
             latest.allowedPages = result.allowedPages;
-            // املأ pageAccess من القائمة إن لم تُرسل خريطة
             if (!Object.keys(latest.pageAccess).length) {
                 result.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
             }
@@ -1468,40 +1488,47 @@ function ensurePagePermissionsFresh(user, options) {
             latest.allowedPages = Object.keys(latest.pageAccess);
         }
         latest.pagePermissionsFetchedAt = Number(result.fetchedAt) || Date.now();
+        if (result.permRev != null) latest.permRev = Number(result.permRev) || 0;
+        if (result.fingerprint) latest.pagePermissionsFingerprint = String(result.fingerprint);
         if (result.role) {
             latest.role = String(result.role).trim().toLowerCase();
             latest.systemRole = latest.role;
         }
         if (result.jobPosition != null) latest.jobPosition = String(result.jobPosition);
         persistCurrentUserRecord(latest);
-        if (typeof syncSidebarRoutesByPermissions === 'function') syncSidebarRoutesByPermissions(latest);
-        if (typeof bindShellUserControls === 'function') {
-            try { bindShellUserControls(); } catch (e) {}
-        }
-        if (typeof routeFromHash === 'function' && typeof userCanAccessAppPage === 'function') {
-            const activeRoute = routeFromHash();
-            if (activeRoute && activeRoute !== 'login' && !userCanAccessAppPage(latest, activeRoute)) {
-                navigateHome();
-            } else if (activeRoute) {
-                applyPageAccessMode(activeRoute);
-            }
-        }
-        // إذا تغيّرت الصلاحيات فعلاً أعد مزامنة الواجهة فوراً
+
         const nextPages = Array.isArray(latest.allowedPages) ? latest.allowedPages.slice().sort().join(',') : '';
-        if (prevPages !== nextPages) {
-            try { window.dispatchEvent(new CustomEvent('pagePermissionsUpdated', { detail: { allowedPages: latest.allowedPages, pageAccess: latest.pageAccess } })); } catch (e) {}
+        const nextAccess = JSON.stringify(latest.pageAccess || {});
+        const changed = prevPages !== nextPages || prevAccess !== nextAccess;
+
+        // حدّث الواجهة فقط عند تغيّر فعلي — أرخص وأسرع
+        if (changed) {
+            if (typeof syncSidebarRoutesByPermissions === 'function') syncSidebarRoutesByPermissions(latest);
+            if (typeof bindShellUserControls === 'function') {
+                try { bindShellUserControls(); } catch (e) {}
+            }
+            if (typeof routeFromHash === 'function' && typeof userCanAccessAppPage === 'function') {
+                const activeRoute = routeFromHash();
+                if (activeRoute && activeRoute !== 'login' && !userCanAccessAppPage(latest, activeRoute)) {
+                    navigateHome();
+                } else if (activeRoute) {
+                    applyPageAccessMode(activeRoute);
+                }
+            }
+            try {
+                window.dispatchEvent(new CustomEvent('pagePermissionsUpdated', {
+                    detail: { allowedPages: latest.allowedPages, pageAccess: latest.pageAccess }
+                }));
+            } catch (e) {}
         }
         return latest;
     }).catch(err => {
-        // عند انتهاء الجلسة يجب أن تبقى بيانات الدخول ممسوحة؛ لا نُحيي مستخدماً قديماً.
         const latest = getStoredUser();
         if (!latest || authExpiryHandled || err?.code === 'unauthorized') {
             if (typeof clearCsrfToken === 'function') clearCsrfToken();
         }
         if (!latest || authExpiryHandled || err?.code === 'unauthorized') return null;
-        // عند فشل الجلب: أبقِ الصلاحيات الحالية كما هي — لا توسّعها لافتراضي الدور
         if (!Array.isArray(latest.allowedPages)) {
-            // فقط إن لم يكن لدينا أي قائمة سابقة
             if (latest.pageAccess && typeof latest.pageAccess === 'object') {
                 latest.allowedPages = Object.keys(latest.pageAccess);
             } else {
@@ -1510,13 +1537,11 @@ function ensurePagePermissionsFresh(user, options) {
         }
         if (!latest.pageAccess || typeof latest.pageAccess !== 'object') {
             latest.pageAccess = Object.create(null);
-            // لا نملأ edit لكل الصفحات إلا إن لم تكن صلاحيات مخصصة
             if (!latest.pagePermissionsExplicit) {
                 latest.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
             }
         }
-        // أعد المحاولة سريعاً
-        latest.pagePermissionsFetchedAt = Date.now() - Math.floor(PAGE_PERMISSIONS_CLIENT_TTL_MS * 0.7);
+        latest.pagePermissionsFetchedAt = Date.now() - Math.floor(PAGE_PERMISSIONS_CLIENT_TTL_MS * 0.5);
         persistCurrentUserRecord(latest);
         console.warn('Page permissions refresh:', err);
         return latest;
@@ -1524,12 +1549,14 @@ function ensurePagePermissionsFresh(user, options) {
     return pagePermissionsRefreshPromise;
 }
 
-// مراقبة مستمرة خفيفة: عند التركيز أو كل بضع ثوانٍ تُحدَّث الصلاحيات فوراً
+// مزامنة خفيفة: عند التركيز فوراً، وفي الخلفية كل 20 ثانية بطلب رخيص (unchanged)
 (function initPagePermissionsLiveSync() {
     let lastTick = 0;
     const tick = (force) => {
         const now = Date.now();
+        // لا تكدّس طلبات متتالية خلال ثانيتين
         if (!force && now - lastTick < 2000) return;
+        if (force && now - lastTick < 800) return;
         lastTick = now;
         const user = typeof getStoredUser === 'function' ? getStoredUser() : null;
         if (!user || authExpiryHandled) return;
@@ -1540,10 +1567,10 @@ function ensurePagePermissionsFresh(user, options) {
         if (document.visibilityState === 'visible') tick(true);
     });
     window.addEventListener('focus', () => tick(true));
-    // كل 4 ثوانٍ أثناء بقاء التبويب ظاهراً
+    // نبضة خلفية كل 20 ثانية — معظمها unchanged بدون قراءة الشيت
     setInterval(() => {
         if (document.visibilityState === 'visible') tick(false);
-    }, 4000);
+    }, PAGE_PERMISSIONS_POLL_MS);
 })();
 
 function routeFromHash() {
