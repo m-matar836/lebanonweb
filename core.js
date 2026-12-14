@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby_wQw4IMR_zBuBsQIseE5q1YX-jIrlRvvtwPeCSeZRLDbGnN_vK1FSco1F0ba8_0Ht/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzwFg-OamOs5DhMnB7uXw7c1qB74LpCxdKrXyEtdXVmSuN3fzCW_7aG4Nla-OOLdCQS/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1340,6 +1340,18 @@ function defaultClientPagesForUser(user) {
     return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','notifications'];
 }
 
+function hasExplicitPagePermissions(user) {
+    // صلاحيات مخصصة من الأدمن: لا تُخلط أبداً مع افتراضي الدور
+    if (user && (user.pagePermissionsExplicit === true || user.pagePermissionsExplicit === 1 || user.pagePermissionsExplicit === '1')) return true;
+    // وجود خريطة pageAccess مع مفاتيح = مستويات صريحة من الخادم
+    if (user && user.pageAccess && typeof user.pageAccess === 'object' && !Array.isArray(user.pageAccess)) {
+        if (Object.keys(user.pageAccess).length > 0) return true;
+        // خريطة فارغة بعد جلب ناجح تعني «لا صفحات» وليس «استخدم الدور»
+        if (user.pagePermissionsFetchedAt) return true;
+    }
+    return false;
+}
+
 function normalizeClientPageAccessMap(user) {
     const map = Object.create(null);
     const raw = user && user.pageAccess;
@@ -1347,12 +1359,21 @@ function normalizeClientPageAccessMap(user) {
         Object.keys(raw).forEach(page => {
             const level = String(raw[page] || '').trim().toLowerCase();
             if (level === 'read' || level === 'edit') map[page] = level;
+            // أي قيمة أخرى = بدون صلاحية (تُتجاهل)
         });
     }
-    // توافق: إذا لم توجد خريطة مستويات، اعتبر كل صفحة مسموحة = تعديل.
+    // صلاحيات مخصصة: نلتزم بالخريطة فقط — حتى لو فارغة — ولا نملأ من الدور
+    if (hasExplicitPagePermissions(user)) return map;
+
+    // جلسات قديمة بلا pageAccess: من allowedPages أو افتراضي الدور
     if (!Object.keys(map).length) {
-        const pages = Array.isArray(user?.allowedPages) ? user.allowedPages : defaultClientPagesForUser(user);
-        pages.forEach(p => { map[p] = 'edit'; });
+        const pages = Array.isArray(user?.allowedPages) && user.allowedPages.length
+            ? user.allowedPages
+            : defaultClientPagesForUser(user);
+        pages.forEach(p => {
+            const route = String(p || '').trim();
+            if (route) map[route] = 'edit';
+        });
     }
     return map;
 }
@@ -1362,12 +1383,11 @@ function userCanAccessAppPage(user, route) {
     const role = normalizedUserRole(user);
     if (role === 'admin') return true;
     if (route === 'users' || route === 'page-permissions') return false;
-    // تبقى الشاشات الإدارية التسويقية خاضعة لصلاحية الدور الأصلية، بالإضافة إلى اختيار الصفحة.
+    // شاشات المدير التسويقية تبقى مقيدة بالدور الأصلي حتى لو وُجدت بالخطأ في الخريطة
     if (['dashboard','exec-report','report-center'].includes(route) && !['admin','manager'].includes(role)) return false;
     const access = normalizeClientPageAccessMap(user);
-    if (access[route] === 'read' || access[route] === 'edit') return true;
-    const pages = Array.isArray(user.allowedPages) ? user.allowedPages : defaultClientPagesForUser(user);
-    return pages.includes(route);
+    // فقط read أو edit — لا سقوط إلى افتراضي الدور
+    return access[route] === 'read' || access[route] === 'edit';
 }
 
 function userCanEditAppPage(user, route) {
@@ -1377,12 +1397,7 @@ function userCanEditAppPage(user, route) {
     if (route === 'users' || route === 'page-permissions') return false;
     if (['dashboard','exec-report','report-center'].includes(route) && !['admin','manager'].includes(role)) return false;
     const access = normalizeClientPageAccessMap(user);
-    if (access[route] === 'edit') return true;
-    // إن لم تُعرّف مستويات بعد (جلسات قديمة)، الإبقاء على سلوك التعديل الكامل لأي صفحة مسموحة.
-    if (!user.pageAccess || typeof user.pageAccess !== 'object') {
-        return userCanAccessAppPage(user, route);
-    }
-    return false;
+    return access[route] === 'edit';
 }
 
 function applyPageAccessMode(route) {
@@ -1436,9 +1451,22 @@ function ensurePagePermissionsFresh(user, options) {
         // لا نعيد كتابة جلسة قديمة إذا انتهت صلاحيتها أثناء الطلب.
         if (!latest || authExpiryHandled) return null;
         const prevPages = Array.isArray(latest.allowedPages) ? latest.allowedPages.slice().sort().join(',') : '';
-        latest.allowedPages = result.allowedPages;
-        latest.pageAccess = result.pageAccess && typeof result.pageAccess === 'object' ? result.pageAccess : {};
+        // خريطة المستويات مصدر الحقيقة: allowedPages تُشتق منها فقط
+        latest.pageAccess = result.pageAccess && typeof result.pageAccess === 'object' && !Array.isArray(result.pageAccess)
+            ? result.pageAccess
+            : {};
         latest.pagePermissionsExplicit = !!result.explicit;
+        if (latest.pagePermissionsExplicit) {
+            latest.allowedPages = Object.keys(latest.pageAccess);
+        } else if (Array.isArray(result.allowedPages)) {
+            latest.allowedPages = result.allowedPages;
+            // املأ pageAccess من القائمة إن لم تُرسل خريطة
+            if (!Object.keys(latest.pageAccess).length) {
+                result.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
+            }
+        } else {
+            latest.allowedPages = Object.keys(latest.pageAccess);
+        }
         latest.pagePermissionsFetchedAt = Number(result.fetchedAt) || Date.now();
         if (result.role) {
             latest.role = String(result.role).trim().toLowerCase();
@@ -1471,13 +1499,23 @@ function ensurePagePermissionsFresh(user, options) {
             if (typeof clearCsrfToken === 'function') clearCsrfToken();
         }
         if (!latest || authExpiryHandled || err?.code === 'unauthorized') return null;
-        // توافق رجعي في حال تعطل خدمة الصلاحيات فقط — لا نوسّع الصلاحيات إن كانت موجودة مسبقاً
-        if (!Array.isArray(latest.allowedPages)) latest.allowedPages = defaultClientPagesForUser(latest);
+        // عند فشل الجلب: أبقِ الصلاحيات الحالية كما هي — لا توسّعها لافتراضي الدور
+        if (!Array.isArray(latest.allowedPages)) {
+            // فقط إن لم يكن لدينا أي قائمة سابقة
+            if (latest.pageAccess && typeof latest.pageAccess === 'object') {
+                latest.allowedPages = Object.keys(latest.pageAccess);
+            } else {
+                latest.allowedPages = defaultClientPagesForUser(latest);
+            }
+        }
         if (!latest.pageAccess || typeof latest.pageAccess !== 'object') {
             latest.pageAccess = Object.create(null);
-            latest.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
+            // لا نملأ edit لكل الصفحات إلا إن لم تكن صلاحيات مخصصة
+            if (!latest.pagePermissionsExplicit) {
+                latest.allowedPages.forEach(p => { latest.pageAccess[p] = 'edit'; });
+            }
         }
-        // لا نحدّث fetchedAt بوقت طويل عند الفشل حتى نعيد المحاولة سريعاً
+        // أعد المحاولة سريعاً
         latest.pagePermissionsFetchedAt = Date.now() - Math.floor(PAGE_PERMISSIONS_CLIENT_TTL_MS * 0.7);
         persistCurrentUserRecord(latest);
         console.warn('Page permissions refresh:', err);
@@ -2638,21 +2676,16 @@ function syncSidebarRoutesByPermissions(user) {
     try {
         const u = user || (typeof getStoredUser === 'function' ? getStoredUser() : null);
         if (!u) return;
-        const role = typeof normalizedUserRole === 'function' ? normalizedUserRole(u) : String(u.role || u.systemRole || '').toLowerCase();
-        const allowed = (role === 'admin')
-            ? new Set(typeof defaultClientPagesForUser === 'function' ? defaultClientPagesForUser(u) : [])
-            : new Set((Array.isArray(u.allowedPages) ? u.allowedPages : (typeof defaultClientPagesForUser === 'function' ? defaultClientPagesForUser(u) : [])).filter(route => {
-                if (route === 'users' || route === 'page-permissions') return false;
-                if (['dashboard', 'exec-report', 'report-center'].includes(route) && !['admin', 'manager'].includes(role)) return false;
-                return true;
-            }));
-        document.querySelectorAll('a[data-route]').forEach(link => {
+        // مصدر واحد للحقيقة: userCanAccessAppPage (يحترم بدون/قراءة/تعديل ولا يُظهر صفحات غير ممنوحة)
+        document.querySelectorAll('a[data-route], .nav-link[data-route]').forEach(link => {
             const route = String(link.dataset.route || '').trim();
             if (!route || route === 'login') return;
-            const ok = allowed.has(route);
+            const ok = typeof userCanAccessAppPage === 'function' ? userCanAccessAppPage(u, route) : false;
             const li = link.closest('li') || link;
             li.style.display = ok ? '' : 'none';
+            li.toggleAttribute('aria-hidden', !ok);
             link.classList.toggle('d-none', !ok);
+            link.toggleAttribute('aria-hidden', !ok);
         });
     } catch (e) {}
 }

@@ -62,11 +62,12 @@ const clientPure = [
   extractFunction(core, 'normalizedUserRole'),
   extractFunction(core, 'isPromoterAccount'),
   extractFunction(core, 'defaultClientPagesForUser'),
+  extractFunction(core, 'hasExplicitPagePermissions'),
   extractFunction(core, 'normalizeClientPageAccessMap'),
   extractFunction(core, 'userCanAccessAppPage'),
   extractFunction(core, 'userCanEditAppPage')
 ].join('\n');
-vm.runInNewContext(`${clientPure}\nglobalThis.clientRules={normalizedUserRole,isPromoterAccount,defaultClientPagesForUser,normalizeClientPageAccessMap,userCanAccessAppPage,userCanEditAppPage};`, clientSandbox);
+vm.runInNewContext(`${clientPure}\nglobalThis.clientRules={normalizedUserRole,isPromoterAccount,defaultClientPagesForUser,hasExplicitPagePermissions,normalizeClientPageAccessMap,userCanAccessAppPage,userCanEditAppPage};`, clientSandbox);
 const clientRules = clientSandbox.clientRules;
 
  test('default permissions preserve existing role behavior', () => {
@@ -112,11 +113,44 @@ test('client navigation honours custom grants while preserving admin and default
   const promoter = { role:'user', jobPosition:'مروج' };
   assert.equal(clientRules.userCanAccessAppPage(promoter, 'attendance'), true);
   assert.equal(clientRules.userCanAccessAppPage(promoter, 'reports'), false);
-  const customPromoter = { ...promoter, allowedPages:['reports','salary'] };
+  // صلاحيات مخصصة: فقط ما في pageAccess — لا صفحات الدور الافتراضية
+  const customPromoter = {
+    ...promoter,
+    allowedPages: ['reports', 'salary'],
+    pageAccess: { reports: 'edit', salary: 'read' },
+    pagePermissionsExplicit: true
+  };
   assert.equal(clientRules.userCanAccessAppPage(customPromoter, 'reports'), true);
+  assert.equal(clientRules.userCanEditAppPage(customPromoter, 'reports'), true);
+  assert.equal(clientRules.userCanAccessAppPage(customPromoter, 'salary'), true);
+  assert.equal(clientRules.userCanEditAppPage(customPromoter, 'salary'), false);
   assert.equal(clientRules.userCanAccessAppPage(customPromoter, 'attendance'), false);
   assert.equal(clientRules.userCanAccessAppPage({ role:'admin' }, 'page-permissions'), true);
   assert.equal(clientRules.userCanAccessAppPage({ role:'user' }, 'page-permissions'), false);
+});
+
+test('explicit empty or partial access never falls back to role defaults', () => {
+  const restricted = {
+    role: 'user',
+    allowedPages: ['reports'],
+    pageAccess: { reports: 'read' },
+    pagePermissionsExplicit: true
+  };
+  assert.equal(clientRules.userCanAccessAppPage(restricted, 'reports'), true);
+  assert.equal(clientRules.userCanEditAppPage(restricted, 'reports'), false);
+  assert.equal(clientRules.userCanAccessAppPage(restricted, 'expenses'), false);
+  assert.equal(clientRules.userCanAccessAppPage(restricted, 'history'), false);
+  assert.equal(clientRules.userCanAccessAppPage(restricted, 'attendance'), false);
+  // بدون صلاحية بالكامل
+  const none = {
+    role: 'user',
+    allowedPages: [],
+    pageAccess: {},
+    pagePermissionsExplicit: true,
+    pagePermissionsFetchedAt: Date.now()
+  };
+  assert.equal(clientRules.userCanAccessAppPage(none, 'reports'), false);
+  assert.equal(clientRules.userCanAccessAppPage(none, 'attendance'), false);
 });
 
 test('server page guard permits assigned routes, blocks unassigned routes, and keeps admins unrestricted', () => {
