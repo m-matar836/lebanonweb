@@ -31,7 +31,35 @@
         $id('mrcPreview')?.classList.remove('d-none');const gen=$id('mrcGenerateBtn');if(gen)gen.disabled=false;
     }
     async function loadPreview(){const btn=$id('mrcLoadBtn');if(btn)btn.disabled=true;const status=$id('mrcStatus');if(status)status.textContent='جاري جلب البيانات وتجميع المحصلات...';try{const range=getRange();const data=await apiGet('getMarketingReportData',{dateFrom:range.dateFrom,dateTo:range.dateTo,periodType:range.periodType,_refresh:1});if(data?.status!=='success')throw new Error(data?.message||'تعذر إنشاء المحصلات');render(data,range);if(status)status.textContent='تم تحميل المحصلات بنجاح.';}catch(e){if(status)status.textContent=e.message;}finally{if(btn)btn.disabled=false;}}
-    async function generate(){if(!lastRange)return;const btn=$id('mrcGenerateBtn');if(btn)btn.disabled=true;const status=$id('mrcStatus');if(status)status.textContent='جاري إنشاء ملف PowerPoint وحفظه في Google Drive...';try{const res=await apiPost('generateMarketingPptx',lastRange);if(res?.status!=='success')throw new Error(res?.message||'تعذر إنشاء التقرير');if(status){status.innerHTML='تم إنشاء التقرير بنجاح: <a href="'+esc(res.downloadUrl)+'" target="_blank" rel="noopener">تحميل PowerPoint</a>'; }if(res.downloadUrl)window.open(res.downloadUrl,'_blank','noopener');}catch(e){if(status)status.textContent=e.message;}finally{if(btn)btn.disabled=false;}}
+    async function generate(){
+        if(!lastRange){
+            if(('mrcStatus')) ('mrcStatus').textContent='حمّل المحصلات أولاً ثم أنشئ التقرير.';
+            return;
+        }
+        const btn=('mrcGenerateBtn');
+        if(btn)btn.disabled=true;
+        const status=('mrcStatus');
+        if(status)status.textContent='جاري إنشاء Google Slides (نفس آلية التقارير التنفيذية)...';
+        try{
+            const res=await apiPost('generateMarketingPptx', Object.assign({}, lastRange, { exportPptx: true }));
+            if(res?.status!=='success')throw new Error(res?.message||'تعذر إنشاء التقرير');
+            const slidesUrl=res.presentationUrl||res.url||res.openUrl||'';
+            const pptxUrl=(res.exportMode==='pptx' && res.downloadUrl && res.downloadUrl!==slidesUrl) ? res.downloadUrl : '';
+            if(status){
+                let html='تم إنشاء التقرير بنجاح';
+                if(slidesUrl) html+=' · <a href="'+esc(slidesUrl)+'" target="_blank" rel="noopener">فتح Google Slides</a>';
+                if(pptxUrl) html+=' · <a href="'+esc(pptxUrl)+'" target="_blank" rel="noopener">تحميل PPTX</a>';
+                if(res.message) html+='<div class="small text-muted mt-1">'+esc(res.message)+'</div>';
+                status.innerHTML=html;
+            }
+            if(slidesUrl) window.open(slidesUrl,'_blank','noopener');
+            else if(pptxUrl) window.open(pptxUrl,'_blank','noopener');
+        }catch(e){
+            if(status)status.textContent=(e&&e.message)?e.message:'تعذر إنشاء التقرير';
+        }finally{
+            if(btn)btn.disabled=false;
+        }
+    }
     function bind(){const load=$id('mrcLoadBtn'),gen=$id('mrcGenerateBtn');if(load&&load.dataset.bound!=='1'){load.dataset.bound='1';load.addEventListener('click',loadPreview);}if(gen&&gen.dataset.bound!=='1'){gen.dataset.bound='1';gen.addEventListener('click',generate);}const anchor=$id('mrcAnchorDate');if(anchor&&!anchor.value)anchor.value=today();window.addEventListener('spaViewRevisited',e=>{if(e.detail?.route==='report-center'&&e.detail.allowRefresh!==false&&lastRange)loadPreview();});}
     async function handleReportCenter(){bind();if(!lastData)await loadPreview();}
     if(typeof registerView==='function')registerView('report-center',handleReportCenter);

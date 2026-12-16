@@ -6,9 +6,9 @@
 //       Network-first مع fallback للكاش لطلبات API,
 //       stale-while-revalidate للموارد الخارجية (CDN).
 // ===================================================================
-const CACHE_NAME = 'festival-app-v125-header-nav-logout';
-const SHELL_CACHE = 'festival-shell-v125';
-const API_CACHE = 'festival-api-v125';
+const CACHE_NAME = 'festival-app-v127-install-reminder';
+const SHELL_CACHE = 'festival-shell-v127';
+const API_CACHE = 'festival-api-v127';
 
 // القشرة الثابتة — تُعرض فوراً من الكاش، وتُحدث في الخلفية.
 const APP_SHELL = [

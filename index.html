@@ -329,7 +329,7 @@
                                                 </div>
                                             </div>
                                         </div>
-                                        <div class="col-md-4"><label class="form-label">نوع الحملة</label><select id="campaign" class="form-select" required><option value="" selected disabled>اختر...</option><option value="بن الحموي">بن الحموي</option><option value="ايس كوفي">ايس كوفي</option><option value="سيتي كافيه">سيتي كافيه</option><option value="مرة سائلة">مرة سائلة</option><option value="شاملة">شاملة</option><option value="مهرجان">مهرجان</option></select></div>
+                                        <select id="campaign" class="d-none" aria-hidden="true" tabindex="-1"><option value="شاملة" selected>شاملة</option></select>
                                         <div class="col-md-4"><label class="form-label">نوع الحدث</label><select id="event" class="form-select" required><option value="" selected disabled>اختر...</option><option value="ترويج مباشر">ترويج مباشر</option><option value="ترويج وبيع غير مباشر">ترويج وبيع غير مباشر</option><option value="ترويج وبيع مباشر">ترويج وبيع مباشر</option><option value="ترويج مولات">ترويج مولات</option></select></div>
                                         <div class="col-md-4"><label class="form-label">عدد أيام الحدث</label><input type="number" id="eventDays" class="form-control" min="1" value="1" required/></div>
                                         <div class="col-md-4"><label class="form-label">التاريخ</label><input type="date" id="date" class="form-control" required/></div>
@@ -526,6 +526,15 @@
                             </div>
                             <div class="modal-body">
                                 <div class="mb-3"><input type="text" id="productSearchInput" class="form-control" placeholder="ابحث عن مادة..."></div>
+                                <div class="picker-filters mb-3" id="salePickerFilters">
+                                    <div class="picker-company-filters d-flex flex-wrap gap-2 mb-2" role="group" aria-label="فئات الشركة المصنعة"></div>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <label class="form-label mb-0 small" for="saleWeightFilter">فلتر الوزن</label>
+                                        <select class="form-select form-select-sm" id="saleWeightFilter" style="max-width:220px">
+                                            <option value="">كل الأوزان</option>
+                                        </select>
+                                    </div>
+                                </div>
                                 <div class="table-responsive"><table class="table table-hover" id="productSelectionTable"><thead><tr><th style="width: 50px;">اختيار</th><th>اسم المادة</th></tr></thead><tbody></tbody></table></div>
                             </div>
                             <div class="modal-footer">
@@ -546,6 +555,15 @@
                             </div>
                             <div class="modal-body">
                                 <div class="mb-3"><input type="text" id="competitorProductSearchInput" class="form-control" placeholder="ابحث عن مادة المنافس..."></div>
+                                <div class="picker-filters mb-3" id="competitorPickerFilters">
+                                    <div class="picker-company-filters d-flex flex-wrap gap-2 mb-2" role="group" aria-label="فئات الشركة المصنعة"></div>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <label class="form-label mb-0 small" for="competitorWeightFilter">فلتر الوزن</label>
+                                        <select class="form-select form-select-sm" id="competitorWeightFilter" style="max-width:220px">
+                                            <option value="">كل الأوزان</option>
+                                        </select>
+                                    </div>
+                                </div>
                                 <div class="table-responsive"><table class="table table-hover" id="competitorProductSelectionTable"><thead><tr><th style="width:50px;">اختيار</th><th>اسم المادة</th></tr></thead><tbody></tbody></table></div>
                             </div>
                             <div class="modal-footer">
@@ -612,6 +630,15 @@
                             </div>
                             <div class="modal-body">
                                 <div class="mb-3"><input type="text" id="expenseSearchInput" class="form-control" placeholder="ابحث عن مادة تذوق..."></div>
+                                <div class="picker-filters mb-3" id="expensePickerFilters">
+                                    <div class="picker-company-filters d-flex flex-wrap gap-2 mb-2" role="group" aria-label="فئات الشركة المصنعة"></div>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <label class="form-label mb-0 small" for="expenseWeightFilter">فلتر الوزن</label>
+                                        <select class="form-select form-select-sm" id="expenseWeightFilter" style="max-width:220px">
+                                            <option value="">كل الأوزان</option>
+                                        </select>
+                                    </div>
+                                </div>
                                 <div class="table-responsive"><table class="table table-hover" id="expenseSelectionTable"><thead><tr><th style="width: 50px;">اختيار</th><th>اسم المصروف</th></tr></thead><tbody></tbody></table></div>
                             </div>
                             <div class="modal-footer">

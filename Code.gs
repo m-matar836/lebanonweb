@@ -24,6 +24,14 @@ const REPORT_CACHE_EXPIRATION_SECONDS = 12 * 60 * 60;
 const INITIAL_DATA_CACHE_VERSION = 'v26-employees-merged';
 const PRODUCT_LOOKUP_CACHE_VERSION = 'v25-product-lookup';
 
+/** شغّلها مرة من محرر Apps Script بحساب مالك النشر لتفعيل صلاحية Slides */
+function AUTHORIZE_SLIDES_AND_DRIVE() {
+  const pres = SlidesApp.create('HAMWI_AUTH_CHECK_' + new Date().toISOString().slice(0, 19));
+  DriveApp.getFileById(pres.getId()).setTrashed(true);
+  return 'OK: slides authorized';
+}
+
+
 // ===============================================================
 // Chunked cache — the single biggest speed lever in this file.
 //
@@ -347,10 +355,19 @@ function unauthorizedError_(message) {
 // أسماء الأوراق، أو تفاصيل المنطق الداخلي عبر استجابات API.
 function sanitizeError_(err) {
   const isSafe = err && (err.code === 'unauthorized' || err.code === 'rate_limit');
+  if (isSafe) {
+    return { status: 'error', code: err.code || '', message: err.message || 'خطأ في المصادقة' };
+  }
+  const raw = err && err.message != null ? String(err.message) : '';
+  const msg = raw.trim();
+  const looksOperational = msg && (
+    /[؀-ۿ]/.test(msg) ||
+    /تعذر|صلاح|متاحة|حدد|غير صالح|PowerPoint|Google Slides|تقرير|صلاحية|timeout|permission|scope|Drive|Slides|getLine|getBorder/i.test(msg)
+  ) && !/TypeError|ReferenceError|SyntaxError|at Object\.|Exception:/i.test(msg);
   return {
     status: 'error',
-    code: isSafe ? (err.code || '') : '',
-    message: isSafe ? (err.message || 'خطأ في المصادقة') : 'حدث خطأ أثناء معالجة الطلب. يرجى المحاولة مرة أخرى.'
+    code: '',
+    message: looksOperational ? msg.slice(0, 400) : 'حدث خطأ أثناء معالجة الطلب. يرجى المحاولة مرة أخرى.'
   };
 }
 
@@ -1559,16 +1576,17 @@ function getInitialData(forceRefresh, emp) {
     const campaignCol = getColumnIndex(headers,['campaign','الحملة'],0);
     const productCol = getColumnIndex(headers,['product','المادة','اسم المادة'],1);
     const priceCol = getColumnIndex(headers,['price','السعر'],2);
-    const companyCol = getColumnIndex(headers,['الشركة','company'],3);
+    const companyCol = getColumnIndex(headers,['الشركة المصنعة','الشركة','company','manufacturer'],3);
     const barcodeCol = getColumnIndex(headers,['barcode','باركود','الباركود'],4);
     const categoryCol = getColumnIndex(headers,['تصنيف المادة','category','التصنيف'],5);
     const cancelledCol = getColumnIndex(headers,['إلغاء المادة','cancelled','canceled','الغاء المادة'],6);
+    const weightGramsCol = getColumnIndex(headers,['weightGrams','weight grams','وزن الغرام','الوزن'],-1);
     productRows.slice(1).forEach(row => {
       const campaign = String(row[campaignCol] ?? '').trim();
       const product = String(row[productCol] ?? '').trim();
       if (!campaign || !product || isCancelledValue(row[cancelledCol])) return;
       if (!products[campaign]) products[campaign] = [];
-      products[campaign].push({name:product, price:Number(row[priceCol]) || 0, company:String(row[companyCol] ?? '').trim(), barcode:String(row[barcodeCol] ?? '').trim(), category:String(row[categoryCol] ?? '').trim()});
+      products[campaign].push({name:product, price:Number(row[priceCol]) || 0, company:String(row[companyCol] ?? '').trim(), manufacturer:String(row[companyCol] ?? '').trim(), barcode:String(row[barcodeCol] ?? '').trim(), category:String(row[categoryCol] ?? '').trim(), weightGrams:Number(row[weightGramsCol] ?? 0) || 0});
     });
   }
 
@@ -6719,16 +6737,20 @@ function getMarketingReportData_(payload,emp) {
 // Google Slides is used as the render engine; slide geometry is 720x405 points (16:9).
 function marketingAddText_(slide,text,x,y,w,h,opts) {
   opts=opts||{};
-  const shape=slide.insertTextBox(String(text||''),x,y,w,h);
-  const tr=shape.getText();
-  tr.getTextStyle().setFontFamily('Arial').setFontSize(opts.size||13).setForegroundColor(opts.color||'#17283B').setBold(!!opts.bold);
-  tr.getParagraphStyle().setParagraphAlignment(opts.align||SlidesApp.ParagraphAlignment.END);
+  const shape=slide.insertTextBox(String(text==null?'':text), Math.max(0,Number(x)||0), Math.max(0,Number(y)||0), Math.max(8,Number(w)||8), Math.max(8,Number(h)||8));
+  try {
+    const tr=shape.getText();
+    if (!tr) return shape;
+    try { tr.getTextStyle().setFontFamily('Arial').setFontSize(opts.size||13).setForegroundColor(opts.color||'#17283B').setBold(!!opts.bold); } catch (eStyle) {}
+    try { tr.getParagraphStyle().setParagraphAlignment(opts.align||SlidesApp.ParagraphAlignment.END); } catch (eAlign) {}
+  } catch (eText) {}
   return shape;
 }
 function marketingAddRect_(slide,x,y,w,h,color) {
   const sh=slide.insertShape(SlidesApp.ShapeType.RECTANGLE,x,y,w,h);
-  sh.getFill().setSolidFill(color);
-  sh.getLine().setWeight(0.1);
+  try { sh.getFill().setSolidFill(color || '#FFFFFF'); } catch (e1) {}
+  // نفس آلية التقارير التنفيذية: getBorder وليس getLine
+  try { sh.getBorder().setTransparent(); } catch (e2) {}
   return sh;
 }
 function marketingPeriodLabel_(periodType) {
@@ -6788,7 +6810,7 @@ function marketingInsertAdImage_(slide, imageUrl, x, y, width, height, caption) 
 }
 
 function buildMarketingSlides_(data,periodType) {
-  const pres=SlidesApp.create('HAMWI '+marketingPeriodLabel_(periodType)+' Report '+data.dateFrom+' to '+data.dateTo);
+  const pres=(typeof createSlidesPresentationSafe_==='function'?createSlidesPresentationSafe_:SlidesApp.create)('HAMWI '+marketingPeriodLabel_(periodType)+' Report '+data.dateFrom+' to '+data.dateTo);
   const cover=pres.getSlides()[0];
   cover.getPageElements().forEach(e=>e.remove());
   cover.getBackground().setSolidFill('#0C253B');
@@ -6872,15 +6894,85 @@ function buildMarketingSlides_(data,periodType) {
   pres.saveAndClose();
   return pres.getId();
 }
-function generateMarketingPptx_(payload,emp) {
-  marketingRequireManager_(emp);const data=getMarketingReportData_(payload,emp);const slideId=buildMarketingSlides_(data,payload.periodType||'custom');
-  const exportUrl='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(slideId)+'/export?mimeType='+encodeURIComponent('application/vnd.openxmlformats-officedocument.presentationml.presentation');
-  const response=UrlFetchApp.fetch(exportUrl,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},muteHttpExceptions:true});
-  if(response.getResponseCode()!==200){try{DriveApp.getFileById(slideId).setTrashed(true);}catch(e){}throw new Error('تعذر تصدير PowerPoint من Google Slides: '+response.getResponseCode());}
-  const name='HAMWI_Report_Lebanon_'+data.dateFrom+'_'+data.dateTo+'.pptx';const file=DriveApp.createFile(response.getBlob().setName(name));
-  try{if(emp.username&&String(emp.username).indexOf('@')>0)file.addViewer(String(emp.username));}catch(e){}
-  try{DriveApp.getFileById(slideId).setTrashed(true);}catch(e){}
-  return {status:'success',fileId:file.getId(),fileName:name,downloadUrl:'https://drive.google.com/uc?export=download&id='+file.getId(),currency:'USD',slides:11};
+function createSlidesPresentationSafe_(title) {
+  try {
+    return SlidesApp.create(String(title || 'HAMWI Report'));
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    if (/permission|presentations|authorization|authorize|does not have permission/i.test(msg)) {
+      throw new Error('نقص تفويض Google Slides. شغّل AUTHORIZE_SLIDES_AND_DRIVE من محرر Apps Script بحساب مالك النشر ثم Deploy نسخة جديدة (Execute as: Me). التفاصيل: ' + msg);
+    }
+    throw e;
+  }
+}
+
+function generateMarketingPptx_(payload, emp) {
+  marketingRequireManager_(emp);
+  payload = payload || {};
+  const periodType = String(payload.periodType || 'custom');
+  const data = getMarketingReportData_(payload, emp);
+  if (!data || data.status !== 'success') {
+    throw new Error((data && data.message) || 'تعذر تجهيز بيانات التقرير.');
+  }
+  let slideId = '';
+  try {
+    slideId = buildMarketingSlides_(data, periodType);
+  } catch (e) {
+    throw new Error('تعذر بناء شرائح Google Slides: ' + (e && e.message ? e.message : 'خطأ غير معروف'));
+  }
+  if (!slideId) throw new Error('تعذر إنشاء ملف الشرائح.');
+
+  const DEFAULT_FOLDER_ID = '1Q1jEg74IPyMSOSI9fsmGyr80nMqTZgLd';
+  const targetFolderId = String(
+    payload.targetFolderId ||
+    (PropertiesService.getScriptProperties().getProperty('EXEC_SLIDES_FOLDER_ID') || DEFAULT_FOLDER_ID)
+  ).trim();
+  try {
+    if (targetFolderId) {
+      const file = DriveApp.getFileById(slideId);
+      const folder = DriveApp.getFolderById(targetFolderId);
+      folder.addFile(file);
+      const parents = file.getParents();
+      while (parents.hasNext()) {
+        const parent = parents.next();
+        if (parent.getId() !== targetFolderId) {
+          try { parent.removeFile(file); } catch (eRem) {}
+        }
+      }
+    }
+  } catch (eFolder) {}
+  try {
+    if (emp && emp.username && String(emp.username).indexOf('@') > 0) {
+      DriveApp.getFileById(slideId).addViewer(String(emp.username));
+    }
+  } catch (eViewer) {}
+
+  const slidesUrl = 'https://docs.google.com/presentation/d/' + encodeURIComponent(slideId) + '/edit';
+  const title = 'HAMWI_Report_Lebanon_' + data.dateFrom + '_' + data.dateTo;
+  let pptxExport = null;
+  if (payload.exportPptx !== false && typeof execSlidesExportPptx_ === 'function') {
+    try { pptxExport = execSlidesExportPptx_(slideId, title, targetFolderId, emp); } catch (ePptx) { pptxExport = null; }
+  }
+  return {
+    status: 'success',
+    presentationId: slideId,
+    url: slidesUrl,
+    presentationUrl: slidesUrl,
+    downloadUrl: (pptxExport && pptxExport.downloadUrl) || slidesUrl,
+    openUrl: slidesUrl,
+    fileId: (pptxExport && pptxExport.fileId) || slideId,
+    fileName: (pptxExport && pptxExport.fileName) || (title + '.gslides'),
+    title: title,
+    periodType: periodType,
+    mode: 'marketing-slides',
+    exportMode: pptxExport ? 'pptx' : 'slides',
+    currency: 'USD',
+    slides: 11,
+    folderId: targetFolderId,
+    message: pptxExport
+      ? 'تم إنشاء Google Slides وتجهيز ملف PowerPoint.'
+      : 'تم إنشاء Google Slides بنجاح. (تصدير PowerPoint غير متاح حالياً — افتح العرض من الرابط)'
+  };
 }
 
 

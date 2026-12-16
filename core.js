@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxBW3rczZT1EMdJlV494-lRIBjM92digr5Yfd08m2ZN_Fo2aZiJlFzLicQZA4A2r_32/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxZ5GbHUo-IZQgW8ySPcLcfIWd89A2n2UejNHjq-1rw8DzWGHUVKxQV_YHq15jm0QwH/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -573,7 +573,7 @@ function apiGet(action, params = {}) {
     query.set('_', String(Date.now()));
     const url = `${SCRIPT_URL}?${query.toString()}`;
     // مهلة افتراضية 30 ثانية — كافية لمعظم طلبات Apps Script، ولا تترك المتصفح معلقاً دقيقتين عند بطء الخادم.
-    const requestTimeoutMs = action === 'getMyPagePermissions' ? 12000 : 30000;
+    const requestTimeoutMs = action === 'getMyPagePermissions' ? 12000 : ((action === 'getMarketingReportData' || action === 'getExecutiveReportData') ? 90000 : 30000);
     let req;
     if (!window.jQuery) {
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -597,13 +597,27 @@ function apiPost(action, payload = {}) {
         const csrfToken = getCsrfToken();
         if (csrfToken) data.csrfToken = csrfToken;
     }
+    const longActions = {
+        generateMarketingPptx: 180000,
+        generateExecutiveGoogleSlides: 180000
+    };
+    const requestTimeoutMs = longActions[action] || 45000;
     if (!window.jQuery) {
-        return fetch(SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload: data }) })
-            .then(r => r.json()).then(d => { detectAuthFailure(d); return d; });
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => { if (controller) controller.abort(); }, requestTimeoutMs);
+        return fetch(SCRIPT_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action, payload: data }),
+            ...(controller ? { signal: controller.signal } : {})
+        })
+            .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(d => { detectAuthFailure(d); return d; }, x => { throw new Error(formatNetworkError(x)); })
+            .finally(() => clearTimeout(timer));
     }
     return $.ajax({
         url: SCRIPT_URL, method: 'POST', dataType: 'json',
-        contentType: 'text/plain;charset=utf-8', timeout: 30000,
+        contentType: 'text/plain;charset=utf-8', timeout: requestTimeoutMs,
         data: JSON.stringify({ action, payload: data })
     }).then(d => { detectAuthFailure(d); return d; }, x => { throw new Error(formatNetworkError(x)); });
 }
@@ -2020,7 +2034,7 @@ async function getDbData() {
 // ===================================================================
 //                 CACHE REFRESH / FAST DATA UPDATE
 // ===================================================================
-const APP_DB_VERSION = 'v42-employees-merged';
+const APP_DB_VERSION = 'v43-product-company-weight-filters';
 // دالّة لا ثابت: كاش الأساسيات يحوي كشف الموظفين كاملاً، فيجب أن يُربط
 // بهوية المستخدم. لو كان ثابتاً لقيّد نفسه بهوية قبل تسجيل الدخول (anon)
 // ثم ظل كل المستخدمين يتقاسمون '::anon'.
