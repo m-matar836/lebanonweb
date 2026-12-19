@@ -6,9 +6,9 @@
 //       Network-first مع fallback للكاش لطلبات API,
 //       stale-while-revalidate للموارد الخارجية (CDN).
 // ===================================================================
-const CACHE_NAME = 'festival-app-v127-install-reminder';
-const SHELL_CACHE = 'festival-shell-v127';
-const API_CACHE = 'festival-api-v127';
+const CACHE_NAME = 'festival-app-v128-lebanon-fast-boot';
+const SHELL_CACHE = 'festival-shell-v128';
+const API_CACHE = 'festival-api-v128';
 
 // القشرة الثابتة — تُعرض فوراً من الكاش، وتُحدث في الخلفية.
 const APP_SHELL = [
@@ -91,15 +91,13 @@ async function cacheNetworkResponse(cache, request) {
 // ===================================================================
 self.addEventListener('install', event => {
   event.waitUntil(
+    // تثبيت القشرة المحلية فقط: لا نعلّق تفعيل النسخة الجديدة على
+    // تحميل مكتبات CDN الثمانية من الإنترنت. تُخزّن موارد CDN عند أول
+    // طلب وتُحدّث لاحقاً باستراتيجية stale-while-revalidate أدناه.
     caches.open(SHELL_CACHE).then(cache =>
-      Promise.all([
-        ...APP_SHELL.map(url =>
-          cache.add(new Request(url, { cache: 'reload' })).catch(() => {})
-        ),
-        ...CDN_RESOURCES.map(url =>
-          cache.add(new Request(url, { cache: 'reload' })).catch(() => {})
-        )
-      ])
+      Promise.all(APP_SHELL.map(url =>
+        cache.add(new Request(url, { cache: 'reload' })).catch(() => {})
+      ))
     ).then(() => self.skipWaiting())
   );
 });

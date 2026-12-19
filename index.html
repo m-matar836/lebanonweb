@@ -33,18 +33,38 @@
         window.__hamwiBootFallbackTimer = window.setTimeout(function () {
           if (document.documentElement.classList.contains("hamwi-app-ready")) return;
           var splash = document.getElementById("app-splash");
+          // إذا كانت هناك جلسة محفوظة، لا نعرض شاشة تسجيل الدخول بسبب تأخر
+          // تحميل السكربتات؛ فهذا يوحي خطأً بأن المستخدم خرج من حسابه.
+          if (hasSession) {
+            if (splash) {
+              splash.style.display = "flex";
+              var title = splash.querySelector(".splash-title");
+              if (title) title.textContent = "الموقع ما زال قيد التحميل";
+              var inner = splash.querySelector(".splash-inner");
+              if (inner && !document.getElementById("boot-retry-button")) {
+                var note = document.createElement("p");
+                note.id = "boot-retry-note";
+                note.textContent = "قد يكون الاتصال بطيئاً. جلستك محفوظة، ولم يتم تسجيل خروجك.";
+                note.style.cssText = "margin:12px 0;text-align:center;font-size:14px;color:#64748b";
+                var retry = document.createElement("button");
+                retry.id = "boot-retry-button";
+                retry.type = "button";
+                retry.textContent = "إعادة تحميل الموقع";
+                retry.style.cssText = "border:0;border-radius:8px;padding:10px 18px;background:#4f46e5;color:#fff;font-weight:600";
+                retry.addEventListener("click", function () { window.location.reload(); });
+                inner.appendChild(note);
+                inner.appendChild(retry);
+              }
+            }
+            return;
+          }
+          // لا توجد جلسة: اعرض شاشة الدخول كإجراء استعادة للواجهة فقط.
           var shell = document.getElementById("app-shell");
           var login = document.getElementById("view-login");
           if (shell) { shell.hidden = true; shell.classList.add("d-none"); }
-          if (hasSession) {
-            document.documentElement.classList.remove("has-stored-session");
-            if (login) { login.hidden = false; login.classList.remove("d-none"); }
-            var message = document.getElementById("errorMessage");
-            if (message) message.textContent = "تعذر استعادة الجلسة تلقائيًا. يرجى تسجيل الدخول مجددًا أو إعادة تحميل الصفحة.";
-            document.body.classList.add("login-body");
-          }
+          if (login) { login.hidden = false; login.classList.remove("d-none"); }
           if (splash) splash.style.display = "none";
-        }, 20000);
+        }, 45000);
       })();
     </script>
 </head>
