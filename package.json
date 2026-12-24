@@ -1,0 +1,16 @@
+{
+  "name": "hamwi-lebanon-merged-reporting",
+  "version": "1.6.0",
+  "private": true,
+  "description": "HAMWI PWA with instant SPA tab navigation, throttled page refreshes, notifications, and optimized startup sync.",
+  "scripts": {
+    "bump": "node bump-version.js",
+    "bump:dry": "node bump-version.js --dry",
+    "test": "node --test \"tests/*.test.js\"",
+    "test:marketing": "node --test tests/ads-smart-slides-data.test.js",
+    "test:watch": "node --test --watch \"tests/*.test.js\""
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
