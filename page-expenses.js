@@ -1,7 +1,7 @@
 // ===================================================================
-//        صفحة مصاريف دمشق وريفها — ورقة (Sheet tab) لكل يوم
-//  كل بند يُحفظ في تبويب مصاريف_YYYY-MM-DD داخل Google Sheets.
-//  التوقيعات الثلاثة + المحافظة + الحالة في تبويب مصاريف_فهرس.
+//        صفحة المصاريف — ورقة لكل موظف + محافظة + يوم
+//  التبويب: مصاريف_{المحافظة}_{الموظف}_{YYYY-MM-DD}
+//  الفهرس: مصاريف_فهرس (صف لكل تاريخ+محافظة+مدخِل)
 // ===================================================================
 
 const expDraftKey = () => ownerScopedKey('expensesDraft::v1');
@@ -130,11 +130,34 @@ const prPrintedAt = document.getElementById('prPrintedAt');
         return `${dd}/${mm}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     }
 
+    // تنظيف جزء من اسم التبويب (متوافق مع السيرفر)
+    const sanitizeTabPart = (value) => String(value ?? '')
+        .trim()
+        .replace(/[\\\/?*\[\]]/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/_+/g, '-')
+        .slice(0, 40);
+
+    const currentUserName = () => String(currentUser()?.name || currentUser()?.userName || '').trim();
+
+    // ورقة نشطة عند فتح سجل من القائمة (مدير يفتح ورقة موظف)
+    let activeEntryOwner = '';
+
+    function expectedTabName(dateKey, governorate, enteredBy) {
+        const d = String(dateKey || '').trim();
+        const g = sanitizeTabPart(governorate);
+        const e = sanitizeTabPart(enteredBy);
+        if (g && e && d) return 'مصاريف_' + g + '_' + e + '_' + d;
+        return d ? 'مصاريف_' + d : '';
+    }
+
     function syncHeader() {
         const dateKey = String(dateInput?.value || '').trim();
         formNumberInput.value = formNumberFor(dateKey);
         formCodeInput.value = formCodeInput.dataset.formCode || EXP_FORM_CODE_FALLBACK;
-        tabNameInput.value = dateKey ? 'مصاريف_' + dateKey : '';
+        const gov = String(govSelect?.value || '').trim();
+        const owner = activeEntryOwner || currentUserName();
+        tabNameInput.value = expectedTabName(dateKey, gov, owner);
     }
 
     // مصدر واحد للحالة: يُحدَّث من الخادم ويُستخدم للشارة والطباعة.
@@ -371,15 +394,23 @@ const prPrintedAt = document.getElementById('prPrintedAt');
         if (!date) { setDayInfo(''); return; }
         if (!silent) setDayInfo('<i class="fa-solid fa-spinner fa-spin me-1"></i> جاري تحميل الورقة...');
         try {
-            const result = await apiGet('getExpensesByDate', { date });
+            const govParam = String(govSelect?.value || '').trim();
+            const ownerParam = activeEntryOwner || currentUserName();
+            const result = await apiGet('getExpensesByDate', {
+                date,
+                governorate: govParam || undefined,
+                enteredBy: ownerParam || undefined
+            });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر التحميل');
             if (String(dateInput.value) !== date) return;
-            const status = result.meta?.status === EXP_STATUS_APPROVED_LABEL ? EXP_STATUS_APPROVED_LABEL : EXP_STATUS_DRAFT_LABEL;
+            const status = result.meta?.status === EXP_STATUS_APPROVED_LABEL ? EXP_STATUS_APPROVED_LABEL
+                : (result.meta?.status === EXP_STATUS_REJECTED_LABEL ? EXP_STATUS_REJECTED_LABEL : EXP_STATUS_DRAFT_LABEL);
             renderStatus(status);
             // الحقل معطَّل لغير المخوَّلين، فنُبقي قيمته السابقة ولا نُظهر خاطئاً.
             if (statusSelect && !statusSelect.disabled) statusSelect.value = status;
-            if (enteredByInput) enteredByInput.value = result.meta?.lastEditedBy || '';
+            if (enteredByInput) enteredByInput.value = result.meta?.enteredBy || result.meta?.lastEditedBy || '';
             if (lastEditedInput) lastEditedInput.value = formatStamp(result.meta?.lastEditedAt);
+            if (result.meta?.enteredBy) activeEntryOwner = String(result.meta.enteredBy).trim();
             if (result.exists) {
                 // بعد الحفظ (silent) الخادم مصدر الحقيقة → استبدال كامل.
                 // عند «تحميل البنود» يدوياً → دمج ذكي بدون تكرار.
@@ -397,8 +428,10 @@ const prPrintedAt = document.getElementById('prPrintedAt');
                 if (govSelect && result.meta?.governorate && !String(govSelect.value || '').trim()) {
                     govSelect.value = result.meta.governorate;
                 }
+                syncHeader();
                 const total = finalItems.reduce((s, r) => s + (Number(r.price) || 0) * (Number(r.quantity) || 1), 0);
-                let info = `الورقة <code>${esc(result.dateKey)}</code> — عرض <b>${finalItems.length}</b> بند بإجمالي <b>${money(total)}</b>`;
+                const tabLabel = result.tabName || expectedTabName(result.dateKey, result.meta?.governorate, result.meta?.enteredBy);
+                let info = `الورقة <code>${esc(tabLabel)}</code> — عرض <b>${finalItems.length}</b> بند بإجمالي <b>${money(total)}</b>`;
                 if (hasLocal && added > 0) info += ` — أُضيف <b>${added}</b> بند جديد دون تكرار`;
                 else if (hasLocal && added === 0) info += ` — لا بنود جديدة (لا تكرار)`;
                 if (result.meta?.lastEditedBy) info += ` — آخر تعديل: ${esc(result.meta.lastEditedBy)}`;
@@ -454,7 +487,9 @@ async function submitHandler(e) {
             date,
             governorate,
             items,
-            status: statusSelect?.value || EXP_STATUS_DRAFT_LABEL
+            status: statusSelect?.value || EXP_STATUS_DRAFT_LABEL,
+            // عند فتح ورقة موظف من القائمة: نحافظ على المدخِل الأصلي
+            enteredBy: activeEntryOwner || currentUserName() || undefined
         };
         if (!navigator.onLine && typeof queueAppActionOffline === 'function') {
             await queueAppActionOffline('submitExpenses', payload, { summary: `مصروفات ${date}` });
@@ -499,7 +534,8 @@ async function submitHandler(e) {
             const result = await apiPost('saveExpensesMeta', {
                 date,
                 governorate: govSelect.value,
-                status: statusSelect?.value || EXP_STATUS_DRAFT_LABEL
+                status: statusSelect?.value || EXP_STATUS_DRAFT_LABEL,
+                enteredBy: activeEntryOwner || currentUserName() || undefined
             });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الحفظ');
             notify('تم حفظ بيانات الورقة.');
@@ -539,12 +575,13 @@ async function submitHandler(e) {
             let badge = '<span class="badge bg-secondary">مسودة</span>';
             if (approved) badge = '<span class="badge bg-success">معتمدة</span>';
             else if (rejected) badge = '<span class="badge bg-danger">مرفوضة</span>';
+            const dataAttrs = `data-date="${esc(d.dateKey)}" data-governorate="${esc(d.governorate || '')}" data-entered-by="${esc(d.enteredBy || '')}"`;
             const approveBtn = (approved || !canApprove()) ? '' :
-                `<button type="button" class="btn btn-sm btn-outline-success approve-exp-sheet" data-date="${esc(d.dateKey)}" title="اعتماد"><i class="fa-solid fa-check"></i></button>`;
+                `<button type="button" class="btn btn-sm btn-outline-success approve-exp-sheet" ${dataAttrs} title="اعتماد"><i class="fa-solid fa-check"></i></button>`;
             const rejectBtn = (approved || rejected || !canApprove()) ? '' :
-                `<button type="button" class="btn btn-sm btn-outline-warning reject-exp-sheet" data-date="${esc(d.dateKey)}" title="رفض"><i class="fa-solid fa-xmark"></i></button>`;
+                `<button type="button" class="btn btn-sm btn-outline-warning reject-exp-sheet" ${dataAttrs} title="رفض"><i class="fa-solid fa-xmark"></i></button>`;
             const deleteBtn = isAdmin()
-                ? `<button type="button" class="btn btn-sm btn-outline-danger delete-exp-sheet" data-date="${esc(d.dateKey)}" title="حذف الورقة"><i class="fa-solid fa-trash-can"></i></button>`
+                ? `<button type="button" class="btn btn-sm btn-outline-danger delete-exp-sheet" ${dataAttrs} title="حذف الورقة"><i class="fa-solid fa-trash-can"></i></button>`
                 : '';
             const who = d.enteredBy ? `<div class="small text-muted">${esc(d.enteredBy)}</div>` : '';
             const reason = rejected && d.rejectionReason ? `<div class="small text-danger">سبب الرفض: ${esc(d.rejectionReason)}</div>` : '';
@@ -556,7 +593,7 @@ async function submitHandler(e) {
                 <td>${money(d.total)}</td>
                 <td>${badge}</td>
                 <td class="text-nowrap">
-                    <button type="button" class="btn btn-sm btn-outline-primary open-exp-sheet" data-date="${esc(d.dateKey)}" title="فتح / تعديل"><i class="fa-solid fa-pen-to-square"></i></button>
+                    <button type="button" class="btn btn-sm btn-outline-primary open-exp-sheet" ${dataAttrs} title="فتح / تعديل"><i class="fa-solid fa-pen-to-square"></i></button>
                     ${approveBtn}
                     ${rejectBtn}
                     ${deleteBtn}
@@ -564,29 +601,51 @@ async function submitHandler(e) {
             </tr>`;
         }).join('');
 
+        const entryFromBtn = (btn) => ({
+            date: btn.dataset.date,
+            governorate: btn.dataset.governorate || '',
+            enteredBy: btn.dataset.enteredBy || ''
+        });
+
         sheetsBody.querySelectorAll('.open-exp-sheet').forEach(btn => {
             btn.addEventListener('click', () => {
-                dateInput.value = btn.dataset.date;
+                const e = entryFromBtn(btn);
+                dateInput.value = e.date;
+                activeEntryOwner = e.enteredBy || '';
+                if (govSelect && e.governorate) {
+                    // تأكد أن الخيار موجود
+                    if (![...govSelect.options].some(o => o.value === e.governorate)) {
+                        const opt = document.createElement('option');
+                        opt.value = e.governorate;
+                        opt.textContent = e.governorate;
+                        govSelect.appendChild(opt);
+                    }
+                    govSelect.value = e.governorate;
+                }
                 syncHeader();
-                loadDay();
+                loadDay(false, { forceReplace: true });
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             });
         });
         sheetsBody.querySelectorAll('.delete-exp-sheet').forEach(btn => {
-            btn.addEventListener('click', () => deleteSheetHandler(btn.dataset.date));
+            btn.addEventListener('click', () => deleteSheetHandler(entryFromBtn(btn)));
         });
         sheetsBody.querySelectorAll('.approve-exp-sheet').forEach(btn => {
-            btn.addEventListener('click', () => approveSheetHandler(btn.dataset.date));
+            btn.addEventListener('click', () => approveSheetHandler(entryFromBtn(btn)));
         });
         sheetsBody.querySelectorAll('.reject-exp-sheet').forEach(btn => {
-            btn.addEventListener('click', () => rejectSheetHandler(btn.dataset.date));
+            btn.addEventListener('click', () => rejectSheetHandler(entryFromBtn(btn)));
         });
     }
 
-    async function deleteSheetHandler(dateKey) {
-        if (!window.confirm(`سيتم حذف ورقة «${dateKey}» وكل بنودها نهائياً. أي إدخال لاحق بنفس اليوم سينشئ ورقة جديدة.\nهل تريد المتابعة؟`)) return;
+    async function deleteSheetHandler(entry) {
+        const dateKey = entry?.date || entry;
+        const governorate = entry?.governorate || '';
+        const enteredBy = entry?.enteredBy || '';
+        const label = enteredBy ? `${dateKey} / ${enteredBy}` : dateKey;
+        if (!window.confirm(`سيتم حذف ورقة «${label}» وكل بنودها نهائياً.\nهل تريد المتابعة؟`)) return;
         try {
-            const result = await apiPost('deleteExpensesSheet', { date: dateKey });
+            const result = await apiPost('deleteExpensesSheet', { date: dateKey, governorate, enteredBy });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الحذف');
             notify(result.message || 'تم حذف الورقة.');
             await loadSheetsList();
@@ -596,9 +655,12 @@ async function submitHandler(e) {
         }
     }
 
-    async function approveSheetHandler(dateKey) {
+    async function approveSheetHandler(entry) {
+        const dateKey = entry?.date || entry;
+        const governorate = entry?.governorate || '';
+        const enteredBy = entry?.enteredBy || '';
         try {
-            const result = await apiPost('approveExpenses', { date: dateKey });
+            const result = await apiPost('approveExpenses', { date: dateKey, governorate, enteredBy });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الاعتماد');
             notify(result.message || 'تم اعتماد الورقة.');
             await loadSheetsList();
@@ -608,13 +670,17 @@ async function submitHandler(e) {
         }
     }
 
-    async function rejectSheetHandler(dateKey) {
-        const input = window.prompt(`سبب رفض ورقة «${dateKey}»:`);
+    async function rejectSheetHandler(entry) {
+        const dateKey = entry?.date || entry;
+        const governorate = entry?.governorate || '';
+        const enteredBy = entry?.enteredBy || '';
+        const label = enteredBy ? `${dateKey} / ${enteredBy}` : dateKey;
+        const input = window.prompt(`سبب رفض ورقة «${label}»:`);
         if (input === null) return;
         const reason = input.trim();
         if (!reason) { notify('يرجى كتابة سبب الرفض.', true); return; }
         try {
-            const result = await apiPost('rejectExpenses', { date: dateKey, reason });
+            const result = await apiPost('rejectExpenses', { date: dateKey, governorate, enteredBy, reason });
             if (!result || result.status !== 'success') throw new Error(result?.message || 'تعذر الرفض');
             notify(result.message || 'تم رفض الورقة.');
             await loadSheetsList();
@@ -829,9 +895,14 @@ async function submitHandler(e) {
         setRows([]);
         saveDraftSoon();
     });
-    dateInput?.addEventListener('change', () => { syncHeader(); loadDay(); });
-    reloadDayBtn?.addEventListener('click', () => loadDay());
-    govSelect?.addEventListener('change', saveDraftSoon);
+    dateInput?.addEventListener('change', () => {
+        // تغيير التاريخ = ورقة جديدة باسم المستخدم الحالي (وليس ورقة موظف آخر مفتوحة من القائمة)
+        activeEntryOwner = '';
+        syncHeader();
+        loadDay(false, { forceReplace: true });
+    });
+    reloadDayBtn?.addEventListener('click', () => loadDay(false, { forceReplace: true }));
+    govSelect?.addEventListener('change', () => { syncHeader(); saveDraftSoon(); });
     statusSelect?.addEventListener('change', () => { renderStatus(statusSelect.value); saveDraftSoon(); });
     form?.addEventListener('submit', submitHandler);
     saveMetaBtn?.addEventListener('click', saveMetaHandler);

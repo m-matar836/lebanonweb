@@ -596,9 +596,12 @@ function doGet(e) {
       case "getMyPagePermissions": response = getMyPagePermissions_(emp, e.parameter || {}); break;
       case "getUserPagePermissionsAdmin": response = getUserPagePermissionsAdmin_(emp); break;
       case "getNotifications": response = getNotifications_(emp, e.parameter.limit); break;
-      // مصاريف دمشق وريفها (ورقة لكل يوم).
+      // مصاريف — ورقة لكل موظف + محافظة + يوم.
       case "getExpensesOptions": response = getExpensesOptions(); break;
-      case "getExpensesByDate": response = getExpensesByDate(e.parameter.date, emp); break;
+      case "getExpensesByDate": response = getExpensesByDate(e.parameter.date, emp, {
+        governorate: e.parameter.governorate,
+        enteredBy: e.parameter.enteredBy
+      }); break;
       case "getExpensesList": response = getExpensesList(emp); break;
       case "getSalaryAdvances": response = getSalaryAdvances(emp); break;
       default: response = {status:"error", message:"Invalid GET Action"};
@@ -4313,11 +4316,11 @@ function deleteUser(payload) {
 }
 
 // ===============================================================
-// مصاريف دمشق وريفها — ورقة (Sheet tab) لكل يوم
-//   الورقة اليومية: مصاريف_YYYY-MM-DD  وتحتوي المادة / البيان / السعر
-//   ورقة الفهرس : مصاريف_فهرس        وتحتوي بيانات اليوم والتوقيعات
+// مصاريف — ورقة (Sheet tab) لكل موظف + محافظة + يوم
+//   الورقة: مصاريف_{المحافظة}_{الموظف}_{YYYY-MM-DD}  وتحتوي المادة / البيان / الكمية / السعر
+//   ورقة الفهرس : مصاريف_فهرس        صف لكل (تاريخ+محافظة+مدخِل)
 //   ورقة الفئات : مصاريف_فئات        وتحتوي قائمة المادة (قابلة للتعديل)
-//   الأدمن يحذف الورقة اليومية عند انتهائها، وأي إدخال بعده ينشئها من جديد.
+//   التوافق: الأوراق القديمة بالصيغة مصاريف_YYYY-MM-DD ما زالت تُقرأ عند غياب الحقول الجديدة.
 // ===============================================================
 const EXPENSES_TAB_PREFIX = 'مصاريف_';
 const EXPENSES_INDEX_SHEET_NAME = 'مصاريف_فهرس';
@@ -4344,7 +4347,6 @@ function expensesDateKey_(value) {
     return y + '-' + m + '-' + d;
   }
   if (typeof value === 'number' && isFinite(value)) {
-    // Google Sheets / Excel date serial (days since 1899-12-30), not epoch milliseconds.
     if (value >= 20000 && value <= 100000) {
       const serialDate = new Date(Date.UTC(1899, 11, 30) + Math.round(value) * 86400000);
       if (!isNaN(serialDate.getTime())) return expensesDateKey_(serialDate);
@@ -4356,25 +4358,79 @@ function expensesDateKey_(value) {
   }
   const raw = String(value == null ? '' : value).trim();
   if (!raw) return '';
-  // YYYY-MM-DD أو YYYY/MM/DD
   let m = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (m) return m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0');
-  // DD/MM/YYYY أو DD-MM-YYYY (الصيغة المستعملة في الورقية المطبوعة)
   m = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
-  if (m) return m[3] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
-  // نص ورد بنص «التاريخ : 27/9/2026»
-  m = raw.replace(/[^\d/.\-]/g, ' ').trim().match(/(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})/);
   if (m) return m[3] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
   const parsed = new Date(raw);
   return isNaN(parsed.getTime()) ? '' : expensesDateKey_(parsed);
 }
 
-// اسم الورقة اليومية المشتق من تاريخ اليوم.
-function expensesTabName_(dateKey) {
-  return EXPENSES_TAB_PREFIX + dateKey;
+function expensesSanitizeTabPart_(value) {
+  return String(value == null ? '' : value)
+    .trim()
+    .replace(/[\\\/\?\*\[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/_+/g, '-')
+    .slice(0, 40);
 }
 
-// رقم النموذج التلقائي: No.YY-MM.00  (مثال No.26-09.00 لتاريخ 27/9/2026)
+/** هوية ورقة مصاريف: تاريخ + محافظة + مدخِل */
+function expensesEntryKey_(dateKey, governorate, enteredBy) {
+  return {
+    dateKey: String(dateKey || '').trim(),
+    governorate: String(governorate || '').trim(),
+    enteredBy: String(enteredBy || '').trim()
+  };
+}
+
+function expensesNamesEqual_(a, b) {
+  return normalizeExpensesPersonName_(a) === normalizeExpensesPersonName_(b);
+}
+
+// اسم الورقة: مصاريف_{محافظة}_{موظف}_{YYYY-MM-DD}
+// الصيغة القديمة مصاريف_YYYY-MM-DD تُستخدم فقط كاحتياطي للتوافق.
+function expensesTabName_(dateKey, governorate, enteredBy) {
+  const d = String(dateKey || '').trim();
+  const g = expensesSanitizeTabPart_(governorate);
+  const e = expensesSanitizeTabPart_(enteredBy);
+  if (g && e && d) return EXPENSES_TAB_PREFIX + g + '_' + e + '_' + d;
+  if (d) return EXPENSES_TAB_PREFIX + d;
+  return EXPENSES_TAB_PREFIX + 'unknown';
+}
+
+function expensesParseTabName_(name) {
+  const raw = String(name || '').trim();
+  if (raw.indexOf(EXPENSES_TAB_PREFIX) !== 0) return null;
+  const rest = raw.slice(EXPENSES_TAB_PREFIX.length);
+  // جديد: ..._YYYY-MM-DD في النهاية
+  const mNew = rest.match(/^(.*)_(\d{4}-\d{2}-\d{2})$/);
+  if (mNew) {
+    const before = mNew[1];
+    const dateKey = mNew[2];
+    // قبل التاريخ: محافظة_موظف (أول جزء محافظة، الباقي موظف — قد يحتوي مسافات كانت حُوّلت)
+    const parts = before.split('_').filter(Boolean);
+    if (parts.length >= 2) {
+      return {
+        dateKey: dateKey,
+        governorate: parts[0],
+        enteredBy: parts.slice(1).join(' '),
+        legacy: false,
+        tabName: raw
+      };
+    }
+    if (parts.length === 1) {
+      return { dateKey: dateKey, governorate: parts[0], enteredBy: '', legacy: false, tabName: raw };
+    }
+    return { dateKey: dateKey, governorate: '', enteredBy: '', legacy: true, tabName: raw };
+  }
+  // قديم: مصاريف_YYYY-MM-DD فقط
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rest)) {
+    return { dateKey: rest, governorate: '', enteredBy: '', legacy: true, tabName: raw };
+  }
+  return null;
+}
+
 function expensesFormNumber_(dateKey) {
   const m = String(dateKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return '';
@@ -4389,11 +4445,6 @@ function ensureExpensesIndexSheet_() {
     sheet.setFrozenRows(1);
     return sheet;
   }
-
-  // Add missing headers at the end only. Older versions of this index may
-  // contain extra approval/sign-off columns (for example "الإدارة التجارية").
-  // Writing a missing header at the position from our default array could
-  // overwrite those live columns and their signatures.
   const lastCol = sheet.getLastColumn();
   const existingHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0]
     .map(h => normalizeHeaderName(h));
@@ -4420,7 +4471,6 @@ function ensureExpensesCategoriesSheet_() {
     return sheet;
   }
   if (sheet.getLastRow() < 1) sheet.getRange(1, 1).setValue('المادة');
-  // ورقة الفئات فارغة من البيانات: املأها بالافتراضيات مرة واحدة فقط.
   if (sheet.getLastRow() < 2) {
     sheet.getRange(2, 1, EXPENSES_DEFAULT_CATEGORIES.length, 1).setValues(EXPENSES_DEFAULT_CATEGORIES.map(c => [c]));
   }
@@ -4429,45 +4479,38 @@ function ensureExpensesCategoriesSheet_() {
 
 function getExpensesCategories_() {
   const sheet = ensureExpensesCategoriesSheet_();
-  const values = sheet.getRange(2, 1, Math.max(sheet.getLastRow(), 1), 1).getValues();
-  const seen = new Set();
+  const last = sheet.getLastRow();
+  if (last < 2) return EXPENSES_DEFAULT_CATEGORIES.slice();
+  const values = sheet.getRange(2, 1, last - 1, 1).getValues();
   const out = [];
-  values.forEach(row => {
-    const name = String(row[0] || '').trim();
-    if (!name || seen.has(name)) return;
-    seen.add(name);
-    out.push(name);
+  values.forEach(function (row) {
+    const v = String(row[0] || '').trim();
+    if (v) out.push(v);
   });
   return out.length ? out : EXPENSES_DEFAULT_CATEGORIES.slice();
 }
 
-// الورقة اليومية للتاريخ المطلوب. تنشئها فقط عند create = true.
-function getExpensesSheet_(dateKey, create) {
-  const name = expensesTabName_(dateKey);
-  let sheet = aSheet.getSheetByName(name);
+/** إيجاد ورقة بالاسم الجديد، مع احتياطي للصيغة القديمة مصاريف_YYYY-MM-DD */
+function getExpensesSheet_(dateKey, governorate, enteredBy, create) {
+  const primary = expensesTabName_(dateKey, governorate, enteredBy);
+  let sheet = aSheet.getSheetByName(primary);
   if (sheet) return sheet;
+
+  // احتياطي قديم: تاريخ فقط — فقط إن لم يُطلب إنشاء جديد باسم مركّب
+  const legacyName = EXPENSES_TAB_PREFIX + String(dateKey || '').trim();
+  if (legacyName !== primary) {
+    sheet = aSheet.getSheetByName(legacyName);
+    if (sheet) return sheet;
+  }
+
   if (!create) return null;
-  sheet = aSheet.insertSheet(name);
+  sheet = aSheet.insertSheet(primary);
   sheet.getRange(1, 1, 1, EXPENSES_ROW_HEADERS.length).setValues([EXPENSES_ROW_HEADERS]);
   sheet.setFrozenRows(1);
   return sheet;
 }
 
-// كل الأوراق اليومية المفتوحة، الأحدث أولاً.
-function listExpensesDateKeys_() {
-  return aSheet.getSheets()
-    .map(s => s.getName())
-    .filter(n => n.indexOf(EXPENSES_TAB_PREFIX) === 0)
-    .map(n => n.slice(EXPENSES_TAB_PREFIX.length))
-    .filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k))
-    .sort()
-    .reverse();
-}
-
-// يقرأ يوماً واحداً: البنود + الإجمالي المحسوب.
-// يقرأ يوماً واحداً: البنود + الإجمالي المحسوب.
-function readExpensesDay_(dateKey) {
-  const sheet = getExpensesSheet_(dateKey, false);
+function readExpensesDayFromSheet_(sheet, dateKey) {
   if (!sheet) return null;
   const lastRow = sheet.getLastRow();
   const items = [];
@@ -4486,61 +4529,106 @@ function readExpensesDay_(dateKey) {
     });
   }
   return {
-    dateKey,
+    dateKey: dateKey,
     tabName: sheet.getName(),
-    items,
+    items: items,
     total: items.reduce((s, r) => s + (r.price * r.quantity), 0)
   };
 }
 
-// بيانات اليوم (محافظة/توقيعات/حالة) من ورقة الفهرس.
-function readExpensesIndexRow_(dateKey) {
-  const index = aSheet.getSheetByName(EXPENSES_INDEX_SHEET_NAME);
-  if (!index || index.getLastRow() < 2) return null;
-  const headers = index.getRange(1, 1, 1, index.getLastColumn()).getValues()[0];
-  const rows = index.getRange(2, 1, index.getLastRow(), headers.length).getValues();
-  const found = rows.find(r => expensesDateKey_(r[0]) === dateKey);
-  if (!found) return null;
-  const meta = {};
-  headers.forEach((h, i) => { meta[normalizeHeaderName(h) || ('col' + (i + 1))] = found[i]; });
-  return meta;
+function readExpensesDay_(dateKey, governorate, enteredBy) {
+  const sheet = getExpensesSheet_(dateKey, governorate, enteredBy, false);
+  return readExpensesDayFromSheet_(sheet, dateKey);
 }
 
-// Build a row using the live sheet's actual headers, preserving columns this
-// module does not own (approval signatures, legacy commercial fields, etc.).
+/** كل صفوف الفهرس كمصفوفة كائنات */
+function listExpensesIndexRows_() {
+  const index = aSheet.getSheetByName(EXPENSES_INDEX_SHEET_NAME);
+  if (!index || index.getLastRow() < 2) return [];
+  const headers = index.getRange(1, 1, 1, index.getLastColumn()).getValues()[0];
+  const rows = index.getRange(2, 1, index.getLastRow(), headers.length).getValues();
+  return rows.map(function (found, idx) {
+    const meta = {};
+    headers.forEach(function (h, i) {
+      meta[normalizeHeaderName(h) || ('col' + (i + 1))] = found[i];
+    });
+    meta._row = idx + 2;
+    meta.dateKey = expensesDateKey_(meta['التاريخ'] != null ? meta['التاريخ'] : found[0]);
+    meta.governorate = String(meta['المحافظة'] || '').trim();
+    meta.enteredBy = String(meta['أدخلها'] || '').trim();
+    return meta;
+  }).filter(function (m) { return !!m.dateKey; });
+}
+
+function expensesIndexRowMatches_(meta, dateKey, governorate, enteredBy) {
+  if (!meta || meta.dateKey !== dateKey) return false;
+  const g = String(governorate || '').trim();
+  const e = String(enteredBy || '').trim();
+  // تطابق صارم عند توفر الحقول
+  if (g && String(meta.governorate || '').trim() && String(meta.governorate || '').trim() !== g) return false;
+  if (e && meta.enteredBy && !expensesNamesEqual_(meta.enteredBy, e)) return false;
+  // إذا طُلب موظف معيّن والفهرس فارغ من المدخِل (قديم) — لا نطابق إلا إذا لم يُطلب موظف أو تطابق لاحق عبر الورقة
+  if (e && !meta.enteredBy && g && String(meta.governorate || '').trim() && String(meta.governorate || '').trim() !== g) return false;
+  return true;
+}
+
+function readExpensesIndexRow_(dateKey, governorate, enteredBy) {
+  const rows = listExpensesIndexRows_();
+  // 1) تطابق كامل تاريخ+محافظة+مدخِل
+  let found = rows.find(function (m) {
+    return m.dateKey === dateKey
+      && (!governorate || String(m.governorate || '').trim() === String(governorate || '').trim())
+      && (!enteredBy || expensesNamesEqual_(m.enteredBy, enteredBy));
+  });
+  if (found) return found;
+  // 2) توافق قديم: صف بتاريخ فقط بدون مدخِل
+  if (enteredBy || governorate) {
+    found = rows.find(function (m) {
+      return m.dateKey === dateKey && !String(m.enteredBy || '').trim()
+        && (!governorate || !String(m.governorate || '').trim() || String(m.governorate || '').trim() === String(governorate || '').trim());
+    });
+    if (found) return found;
+  }
+  // 3) آخر احتياطي: أي صف بنفس التاريخ (سلوك قديم)
+  if (!enteredBy && !governorate) {
+    found = rows.find(function (m) { return m.dateKey === dateKey; });
+    if (found) return found;
+  }
+  return null;
+}
+
 function buildExpensesIndexRow_(headers, existingRow, payload) {
   const row = Array.isArray(existingRow) ? existingRow.slice() : Array(headers.length).fill('');
   while (row.length < headers.length) row.push('');
   const map = {};
-  headers.forEach((header, index) => {
+  headers.forEach(function (header, index) {
     const key = normalizeHeaderName(header);
     if (key) map[key] = index;
   });
-  Object.keys(payload || {}).forEach(key => {
+  Object.keys(payload || {}).forEach(function (key) {
     const col = map[normalizeHeaderName(key)];
     if (col !== undefined) row[col] = payload[key] === undefined || payload[key] === null ? '' : payload[key];
   });
   return row;
 }
 
-// يكتب/يحدّث صف اليوم في ورقة الفهرس (يحتوي على التوقيعات الثلاثة).
-function writeExpensesIndex_(dateKey, patch) {
+function writeExpensesIndex_(dateKey, governorate, enteredBy, patch) {
   const index = ensureExpensesIndexSheet_();
-  const day = readExpensesDay_(dateKey);
+  const day = readExpensesDay_(dateKey, governorate, enteredBy);
   const nowIso = new Date().toISOString();
-  const priorMeta = readExpensesIndexRow_(dateKey) || {};
+  const priorMeta = readExpensesIndexRow_(dateKey, governorate, enteredBy) || {};
   const payload = Object.assign({
     'التاريخ': dateKey,
-    'المحافظة': '',
+    'المحافظة': String(governorate || priorMeta['المحافظة'] || '').trim(),
     'رقم النموذج': expensesFormNumber_(dateKey),
     'كود النموذج': EXPENSES_FORM_CODE,
     'عدد البنود': 0,
     'الإجمالي': 0,
     'الحالة': EXPENSES_STATUS_DRAFT,
-    'أدخلها': '',
+    'أدخلها': String(enteredBy || priorMeta['أدخلها'] || '').trim(),
     'آخر تعديل': nowIso,
     'آخر معدِّل': '',
-    'currency': String(priorMeta.currency || 'USD')
+    'currency': String(priorMeta.currency || priorMeta['currency'] || 'USD')
   }, patch || {});
   if (day) {
     payload['عدد البنود'] = day.items.length;
@@ -4548,29 +4636,69 @@ function writeExpensesIndex_(dateKey, patch) {
   }
 
   const lastCol = index.getLastColumn();
-  const headers = index.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
-  const firstCol = index.getRange(1, 1, index.getLastRow(), 1).getValues();
+  const headers = index.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h || '').trim(); });
+  const allRows = index.getLastRow() >= 2
+    ? index.getRange(2, 1, index.getLastRow(), lastCol).getValues()
+    : [];
+
+  // أعمدة مساعدة
+  const hDate = headers.findIndex(function (h) { return normalizeHeaderName(h) === normalizeHeaderName('التاريخ'); });
+  const hGov = headers.findIndex(function (h) { return normalizeHeaderName(h) === normalizeHeaderName('المحافظة'); });
+  const hEnt = headers.findIndex(function (h) { return normalizeHeaderName(h) === normalizeHeaderName('أدخلها'); });
+
   let targetRow = 0;
-  for (let r = 1; r < firstCol.length; r++) {
-    if (expensesDateKey_(firstCol[r][0]) === dateKey) { targetRow = r + 1; break; }
+  const wantGov = String(payload['المحافظة'] || '').trim();
+  const wantEnt = String(payload['أدخلها'] || '').trim();
+  for (let r = 0; r < allRows.length; r++) {
+    const row = allRows[r];
+    const rowDate = expensesDateKey_(hDate >= 0 ? row[hDate] : row[0]);
+    if (rowDate !== dateKey) continue;
+    const rowGov = hGov >= 0 ? String(row[hGov] || '').trim() : '';
+    const rowEnt = hEnt >= 0 ? String(row[hEnt] || '').trim() : '';
+    // تطابق مركّب
+    if (wantEnt && rowEnt && expensesNamesEqual_(rowEnt, wantEnt)
+        && (!wantGov || !rowGov || rowGov === wantGov)) {
+      targetRow = r + 2;
+      break;
+    }
+    // صف قديم بلا مدخِل لنفس التاريخ
+    if (wantEnt && !rowEnt && (!wantGov || !rowGov || rowGov === wantGov)) {
+      targetRow = r + 2;
+      break;
+    }
   }
+
   const existingRow = targetRow ? index.getRange(targetRow, 1, 1, lastCol).getValues()[0] : null;
   const rowValues = buildExpensesIndexRow_(headers, existingRow, payload);
   if (targetRow) index.getRange(targetRow, 1, 1, lastCol).setValues([rowValues]);
   else index.appendRow(rowValues);
 }
 
-// يحذف صف اليوم من ورقة الفهرس (يُستدعى بعد حذف الورقة اليومية).
-function clearExpensesIndexRow_(dateKey) {
+function clearExpensesIndexRow_(dateKey, governorate, enteredBy) {
   const index = aSheet.getSheetByName(EXPENSES_INDEX_SHEET_NAME);
   if (!index || index.getLastRow() < 2) return;
+  const meta = readExpensesIndexRow_(dateKey, governorate, enteredBy);
+  if (meta && meta._row) {
+    index.deleteRow(meta._row);
+    return;
+  }
+  // احتياطي قديم
   const firstCol = index.getRange(1, 1, index.getLastRow(), 1).getValues();
   for (let r = 1; r < firstCol.length; r++) {
     if (expensesDateKey_(firstCol[r][0]) === dateKey) { index.deleteRow(r + 1); return; }
   }
 }
 
-// ---------- إضافة بنود إلى ورقة اليوم ----------
+function resolveExpensesActor_(payload, emp) {
+  return String((emp && emp.name) || (payload && payload.userName) || '').trim();
+}
+
+function resolveExpensesOwner_(payload, emp) {
+  // عند فتح/تعديل ورقة موظف آخر (مدير): payload.enteredBy
+  const fromPayload = String((payload && payload.enteredBy) || '').trim();
+  if (fromPayload) return fromPayload;
+  return resolveExpensesActor_(payload, emp);
+}
 
 function submitExpenses(payload, emp) {
   payload = payload || {};
@@ -4579,24 +4707,36 @@ function submitExpenses(payload, emp) {
   const governorate = String(payload.governorate || '').trim();
   if (!governorate) throw new Error('يجب اختيار المحافظة.');
 
+  const actorName = resolveExpensesActor_(payload, emp);
+  const ownerName = resolveExpensesOwner_(payload, emp) || actorName;
+  if (!ownerName) throw new Error('تعذّر تحديد اسم الموظف المدخِل.');
+
   const rawItems = Array.isArray(payload.items) ? payload.items : [];
   const valid = rawItems
-    .map(it => ({
-      category: String(it && it.category || '').trim(),
-      statement: String(it && it.statement || '').trim(),
-      quantity: Math.max(1, Number(it && it.quantity) || 1),
-      price: Number(it && it.price)
-    }))
-    .filter(it => it.category && it.statement && isFinite(it.price) && it.price >= 0);
+    .map(function (it) {
+      return {
+        category: String(it && it.category || '').trim(),
+        statement: String(it && it.statement || '').trim(),
+        quantity: Math.max(1, Number(it && it.quantity) || 1),
+        price: Number(it && it.price)
+      };
+    })
+    .filter(function (it) { return it.category && it.statement && isFinite(it.price) && it.price >= 0; });
   if (!valid.length) throw new Error('أضف بنداً واحداً على الأقل (المادة + البيان + السعر).');
 
-  const previousMeta = readExpensesIndexRow_(dateKey) || {};
+  const previousMeta = readExpensesIndexRow_(dateKey, governorate, ownerName) || {};
   const prevStatus = String(previousMeta['الحالة'] || EXPENSES_STATUS_DRAFT);
   const prevEntered = String(previousMeta['أدخلها'] || '').trim();
-  const actorName = String((emp && emp.name) || payload.userName || '').trim();
   const role = String((emp && emp.systemRole) || payload.role || '').trim().toLowerCase();
   if (prevEntered && emp && !canManageExpensesEntry_(emp, prevEntered)) {
     throw new Error('ليست لديك صلاحية تعديل مصاريف هذا الموظف.');
+  }
+  // موظف عادي لا يكتب باسم شخص آخر
+  if (role === 'user' && prevEntered && !expensesNamesEqual_(prevEntered, actorName)) {
+    throw new Error('لا يمكنك تعديل مصاريف موظف آخر.');
+  }
+  if (role === 'user' && ownerName && !expensesNamesEqual_(ownerName, actorName)) {
+    throw new Error('لا يمكنك إنشاء مصاريف باسم موظف آخر.');
   }
   if (prevStatus === EXPENSES_STATUS_APPROVED && role !== 'admin' && role !== 'manager') {
     throw new Error('لا يمكن تعديل ورقة معتمدة. اطلب من المدير إعادة فتحها.');
@@ -4605,9 +4745,8 @@ function submitExpenses(payload, emp) {
     throw new Error('لا يمكن تعديل ورقة معتمدة خارج فريقك.');
   }
 
-  const sheet = getExpensesSheet_(dateKey, true);
-  // ترقية أي ورقة يومية سابقة كانت بـ 3 أعمدة لتشمل عمود الكمية
-  const currentHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 3)).getValues()[0].map(h => String(h || '').trim());
+  const sheet = getExpensesSheet_(dateKey, governorate, ownerName, true);
+  const currentHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 3)).getValues()[0].map(function (h) { return String(h || '').trim(); });
   if (currentHeaders.indexOf('الكمية') === -1) {
     sheet.insertColumnBefore(3);
     sheet.getRange(1, 1, 1, EXPENSES_ROW_HEADERS.length).setValues([EXPENSES_ROW_HEADERS]);
@@ -4617,23 +4756,20 @@ function submitExpenses(payload, emp) {
     }
   }
 
-  // استبدال بنود اليوم بالكامل بما في النموذج (يمنع التكرار عند إعادة التحميل ثم الحفظ)
   const lastDataRow = sheet.getLastRow();
   if (lastDataRow >= 2) {
     sheet.getRange(2, 1, lastDataRow, EXPENSES_ROW_HEADERS.length).clearContent();
   }
   sheet.getRange(2, 1, valid.length, EXPENSES_ROW_HEADERS.length)
-    .setValues(valid.map(it => [it.category, it.statement, it.quantity, it.price]));
+    .setValues(valid.map(function (it) { return [it.category, it.statement, it.quantity, it.price]; }));
 
-  const previous = readExpensesIndexRow_(dateKey) || {};
-  const keepEntered = String(previous['أدخلها'] || '').trim() || actorName;
-  // عند تعديل المدير لورقة موظفه: تبقى «أدخلها» للموظف الأصلي
+  const previous = readExpensesIndexRow_(dateKey, governorate, ownerName) || {};
+  const keepEntered = String(previous['أدخلها'] || '').trim() || ownerName;
   let nextStatus = normalizeExpensesStatus_(payload.status, previous['الحالة'], role || payload.role);
-  // إذا كانت مرفوضة وأُعيد حفظها من صاحبها/مديره → ترجع مسودة للمراجعة
   if (String(previous['الحالة'] || '') === EXPENSES_STATUS_REJECTED && role !== 'admin') {
     nextStatus = EXPENSES_STATUS_DRAFT;
   }
-  writeExpensesIndex_(dateKey, {
+  writeExpensesIndex_(dateKey, governorate, keepEntered, {
     'المحافظة': governorate,
     'الحالة': nextStatus,
     'أدخلها': keepEntered,
@@ -4643,19 +4779,19 @@ function submitExpenses(payload, emp) {
   });
   SpreadsheetApp.flush();
 
-  const day = readExpensesDay_(dateKey);
+  const day = readExpensesDay_(dateKey, governorate, keepEntered);
   return {
     status: 'success',
-    dateKey,
+    dateKey: dateKey,
+    governorate: governorate,
+    enteredBy: keepEntered,
     tabName: sheet.getName(),
     formNumber: expensesFormNumber_(dateKey),
     added: valid.length,
-    total: day.total
+    total: day ? day.total : 0
   };
 }
 
-// الحالة تُقبل (مسودة/معتمدة) من admin/manager/auditor فقط، ويرفض أي قيمة أخرى.
-// لغيرهم: الحالة لا تتغير إطلاقاً — لا ترقية ولا خفض (يفرضها doPost عبر payload.role).
 function normalizeExpensesStatus_(value, fallback, role) {
   const allowed = String(role || '').trim().toLowerCase();
   const canApprove = allowed === 'admin' || allowed === 'manager' || allowed === 'auditor';
@@ -4666,29 +4802,30 @@ function normalizeExpensesStatus_(value, fallback, role) {
   return (v === EXPENSES_STATUS_APPROVED || v === EXPENSES_STATUS_DRAFT) ? v : previous;
 }
 
-// حفظ بيانات اليوم فقط (المحافظة والحالة) دون إضافة بنود.
 function saveExpensesMeta(payload, emp) {
   payload = payload || {};
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
-  // إنشاء ورقة اليوم تلقائياً عند أول حفظ، حتى لو لم تكن موجودة بعد.
-  // لا نبحث عن ورقة موجودة مسبقاً ولا نطلب من المستخدم إنشاءها يدوياً.
-  getExpensesSheet_(dateKey, true);
-  const previous = readExpensesIndexRow_(dateKey) || {};
-  writeExpensesIndex_(dateKey, {
-    'المحافظة': String(payload.governorate || '').trim() || String(previous['المحافظة'] || ''),
-    'الحالة': normalizeExpensesStatus_(payload.status, previous['الحالة'], payload.role),
+  const governorate = String(payload.governorate || '').trim();
+  const actorName = resolveExpensesActor_(payload, emp);
+  const ownerName = resolveExpensesOwner_(payload, emp) || actorName;
+  if (!governorate) throw new Error('يجب اختيار المحافظة.');
+  getExpensesSheet_(dateKey, governorate, ownerName, true);
+  const previous = readExpensesIndexRow_(dateKey, governorate, ownerName) || {};
+  if (previous['أدخلها'] && emp && !canManageExpensesEntry_(emp, previous['أدخلها'])) {
+    throw new Error('ليست لديك صلاحية تعديل مصاريف هذا الموظف.');
+  }
+  writeExpensesIndex_(dateKey, governorate, ownerName, {
+    'المحافظة': governorate || String(previous['المحافظة'] || ''),
+    'أدخلها': String(previous['أدخلها'] || ownerName),
+    'الحالة': normalizeExpensesStatus_(payload.status, previous['الحالة'], (emp && emp.systemRole) || payload.role),
     'آخر تعديل': new Date().toISOString(),
-    'آخر معدِّل': String(payload.userName || '').trim()
+    'آخر معدِّل': actorName
   });
   SpreadsheetApp.flush();
-  return { status: 'success', dateKey };
+  return { status: 'success', dateKey: dateKey, governorate: governorate, enteredBy: ownerName };
 }
 
-// ---------- القراءة ----------
-
-
-// ---------- صلاحيات المصاريف (مدير/موظفيه) ----------
 function normalizeExpensesPersonName_(name) {
   return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -4709,7 +4846,6 @@ function expensesTeamNameSet_(emp) {
       if (u.username) names.add(normalizeExpensesPersonName_(u.username));
     });
   } catch (e) {}
-  // أيضاً عبر شجرة mgr بالاسم إن وُجدت
   try {
     if (typeof getEmployeeMgrMap === 'function' && typeof collectSubordinateNames === 'function' && myName) {
       collectSubordinateNames(myName, getEmployeeMgrMap()).forEach(function (n) {
@@ -4720,7 +4856,6 @@ function expensesTeamNameSet_(emp) {
   return names;
 }
 
-/** هل يحق لـ emp إدارة/عرض ورقة هذا المدخِل؟ */
 function canManageExpensesEntry_(emp, enteredBy) {
   if (!emp) return false;
   const role = String(emp.systemRole || '').trim().toLowerCase();
@@ -4730,21 +4865,21 @@ function canManageExpensesEntry_(emp, enteredBy) {
   if (entered && entered === myName) return true;
   if (role === 'manager') {
     const team = expensesTeamNameSet_(emp);
-    if (!entered) return true; // ورقة بلا مدخِل — يظهر للمدير بحذر
+    if (!entered) return true;
     return team.has(entered);
   }
   return false;
 }
 
-function assertCanAccessExpensesDay_(emp, dateKey) {
+function assertCanAccessExpensesEntry_(emp, dateKey, governorate, enteredBy) {
   if (!emp) return;
   const role = String(emp.systemRole || '').trim().toLowerCase();
   if (role === 'admin' || role === 'auditor') return;
-  const meta = readExpensesIndexRow_(dateKey) || {};
-  const enteredBy = String(meta['أدخلها'] || '').trim();
-  // ورقة غير موجودة بعد: يسمح للموظف بإنشائها لنفسه
-  if (!enteredBy && !getExpensesSheet_(dateKey, false)) return;
-  if (!canManageExpensesEntry_(emp, enteredBy || emp.name)) {
+  const meta = readExpensesIndexRow_(dateKey, governorate, enteredBy) || {};
+  const owner = String(meta['أدخلها'] || enteredBy || '').trim();
+  const sheet = getExpensesSheet_(dateKey, governorate, owner || (emp && emp.name), false);
+  if (!owner && !sheet) return;
+  if (!canManageExpensesEntry_(emp, owner || emp.name)) {
     throw new Error('ليست لديك صلاحية على ورقة مصاريف هذا الموظف.');
   }
 }
@@ -4753,41 +4888,67 @@ function getExpensesOptions() {
   return { status: 'success', categories: getExpensesCategories_(), formCode: EXPENSES_FORM_CODE, currency: getReportSettingsCurrency_() };
 }
 
-// بنود يوم واحد (الفورم يملأ منها عند اختيار تاريخ ماضٍ).
-function getExpensesByDate(date, emp) {
+function getExpensesByDate(date, emp, extra) {
+  extra = extra || {};
   const dateKey = expensesDateKey_(date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
-  if (emp) assertCanAccessExpensesDay_(emp, dateKey);
-  const day = readExpensesDay_(dateKey);
-  const meta = readExpensesIndexRow_(dateKey) || {};
-  const status = String(meta['الحالة'] || EXPENSES_STATUS_DRAFT);
-  const enteredBy = String(meta['أدخلها'] || '');
-  const canEdit = !emp ? true : (
-    String(emp.systemRole || '').toLowerCase() === 'admin' ||
-    status === EXPENSES_STATUS_DRAFT ||
-    status === EXPENSES_STATUS_REJECTED ||
-    (String(emp.systemRole || '').toLowerCase() === 'manager' && canManageExpensesEntry_(emp, enteredBy))
-  );
-  // الموظف العادي لا يعدّل ورقة معتمدة
-  if (emp && String(emp.systemRole || '').toLowerCase() === 'user' && status === EXPENSES_STATUS_APPROVED) {
-    // canEdit stays false unless above set true — force false
+  const governorate = String(extra.governorate || '').trim();
+  // الموظف العادي: ورقته فقط. المدير قد يطلب enteredBy لموظف فريقه.
+  let ownerName = String(extra.enteredBy || '').trim();
+  const role = emp ? String(emp.systemRole || '').trim().toLowerCase() : '';
+  if (!ownerName) {
+    ownerName = emp ? String(emp.name || '').trim() : '';
   }
+  if (emp && role === 'user') {
+    ownerName = String(emp.name || '').trim();
+  }
+  if (emp) assertCanAccessExpensesEntry_(emp, dateKey, governorate, ownerName);
+
+  // إن وُجدت محافظة في الطلب نستخدمها؛ وإلا نبحث عن أي ورقة لهذا الموظف بهذا التاريخ
+  let meta = null;
+  let day = null;
+  if (governorate && ownerName) {
+    meta = readExpensesIndexRow_(dateKey, governorate, ownerName) || {};
+    day = readExpensesDay_(dateKey, governorate, ownerName);
+  } else if (ownerName) {
+    // ابحث في الفهرس عن أول ورقة لهذا الموظف في هذا التاريخ
+    const rows = listExpensesIndexRows_().filter(function (m) {
+      return m.dateKey === dateKey && expensesNamesEqual_(m.enteredBy, ownerName);
+    });
+    if (rows.length) {
+      meta = rows[0];
+      day = readExpensesDay_(dateKey, meta.governorate, meta.enteredBy);
+    } else {
+      // قديم: ورقة تاريخ فقط
+      meta = readExpensesIndexRow_(dateKey, '', '') || {};
+      day = readExpensesDay_(dateKey, '', ownerName) || readExpensesDay_(dateKey, '', '');
+    }
+  } else {
+    meta = readExpensesIndexRow_(dateKey, '', '') || {};
+    day = readExpensesDay_(dateKey, '', '');
+  }
+
+  meta = meta || {};
+  const status = String(meta['الحالة'] || EXPENSES_STATUS_DRAFT);
+  const enteredBy = String(meta['أدخلها'] || ownerName || '');
+  const gov = String(meta['المحافظة'] || governorate || '');
   let editable = true;
   if (emp) {
-    const role = String(emp.systemRole || '').toLowerCase();
-    if (status === EXPENSES_STATUS_APPROVED && role !== 'admin' && role !== 'manager') editable = false;
-    else if (status === EXPENSES_STATUS_APPROVED && role === 'manager' && !canManageExpensesEntry_(emp, enteredBy)) editable = false;
-    else if (!canManageExpensesEntry_(emp, enteredBy || emp.name) && day) editable = false;
+    const r = String(emp.systemRole || '').toLowerCase();
+    if (status === EXPENSES_STATUS_APPROVED && r !== 'admin' && r !== 'manager') editable = false;
+    else if (status === EXPENSES_STATUS_APPROVED && r === 'manager' && !canManageExpensesEntry_(emp, enteredBy)) editable = false;
+    else if (enteredBy && !canManageExpensesEntry_(emp, enteredBy) && day) editable = false;
   }
   return {
     status: 'success',
-    dateKey,
+    dateKey: dateKey,
     exists: !!day,
     items: day ? day.items : [],
     total: day ? day.total : 0,
     canEdit: editable,
+    tabName: day ? day.tabName : expensesTabName_(dateKey, gov, enteredBy),
     meta: {
-      governorate: String(meta['المحافظة'] || ''),
+      governorate: gov,
       formNumber: expensesFormNumber_(dateKey),
       formCode: EXPENSES_FORM_CODE,
       status: status,
@@ -4800,34 +4961,67 @@ function getExpensesByDate(date, emp) {
   };
 }
 
-// كل الأوراق اليومية — للإدارة، الأحدث أولاً.
 function getExpensesList(emp) {
   const role = emp ? String(emp.systemRole || '').trim().toLowerCase() : '';
-  const days = listExpensesDateKeys_().map(dateKey => {
-    const day = readExpensesDay_(dateKey) || { items: [], total: 0 };
-    const meta = readExpensesIndexRow_(dateKey) || {};
-    const enteredBy = String(meta['أدخلها'] || '');
+  // المصدر الأساسي: الفهرس (يدعم عدة صفوف لنفس التاريخ)
+  let entries = listExpensesIndexRows_().map(function (meta) {
+    const dateKey = meta.dateKey;
+    const governorate = String(meta.governorate || meta['المحافظة'] || '').trim();
+    const enteredBy = String(meta.enteredBy || meta['أدخلها'] || '').trim();
+    const day = readExpensesDay_(dateKey, governorate, enteredBy) || { items: [], total: Number(meta['الإجمالي']) || 0 };
     return {
-      dateKey,
-      tabName: expensesTabName_(dateKey),
-      governorate: String(meta['المحافظة'] || ''),
+      dateKey: dateKey,
+      tabName: (day && day.tabName) || expensesTabName_(dateKey, governorate, enteredBy),
+      governorate: governorate,
       formNumber: expensesFormNumber_(dateKey),
-      count: day.items.length,
-      total: day.total,
+      count: day.items ? day.items.length : (Number(meta['عدد البنود']) || 0),
+      total: day.total != null ? day.total : (Number(meta['الإجمالي']) || 0),
       status: String(meta['الحالة'] || EXPENSES_STATUS_DRAFT),
       enteredBy: enteredBy,
       rejectionReason: String(meta['سبب الرفض'] || ''),
       decidedBy: String(meta['معتمد/رافض'] || '')
     };
-  }).filter(function (d) {
+  });
+
+  // أوراق موجودة بدون صف فهرس (نادر) — أضفها
+  try {
+    aSheet.getSheets().forEach(function (s) {
+      const parsed = expensesParseTabName_(s.getName());
+      if (!parsed || !parsed.dateKey) return;
+      if (parsed.tabName === EXPENSES_INDEX_SHEET_NAME || parsed.tabName === EXPENSES_CATEGORIES_SHEET_NAME) return;
+      const exists = entries.some(function (e) {
+        return e.dateKey === parsed.dateKey
+          && (!parsed.enteredBy || expensesNamesEqual_(e.enteredBy, parsed.enteredBy))
+          && (!parsed.governorate || e.governorate === parsed.governorate || !e.governorate);
+      });
+      if (exists) return;
+      const day = readExpensesDayFromSheet_(s, parsed.dateKey) || { items: [], total: 0 };
+      entries.push({
+        dateKey: parsed.dateKey,
+        tabName: s.getName(),
+        governorate: parsed.governorate || '',
+        formNumber: expensesFormNumber_(parsed.dateKey),
+        count: day.items.length,
+        total: day.total,
+        status: EXPENSES_STATUS_DRAFT,
+        enteredBy: parsed.enteredBy || '',
+        rejectionReason: '',
+        decidedBy: ''
+      });
+    });
+  } catch (e) {}
+
+  entries = entries.filter(function (d) {
     if (!emp) return true;
     if (role === 'admin' || role === 'auditor') return true;
     return canManageExpensesEntry_(emp, d.enteredBy || '');
   });
-  return { status: 'success', days, formCode: EXPENSES_FORM_CODE, categories: getExpensesCategories_() };
+  entries.sort(function (a, b) {
+    if (a.dateKey === b.dateKey) return String(b.enteredBy).localeCompare(String(a.enteredBy), 'ar');
+    return a.dateKey < b.dateKey ? 1 : -1;
+  });
+  return { status: 'success', days: entries, formCode: EXPENSES_FORM_CODE, categories: getExpensesCategories_() };
 }
-
-// ---------- الحذف والاعتماد (الأدمن) ----------
 
 function deleteExpensesSheet(payload, emp) {
   payload = payload || {};
@@ -4835,12 +5029,14 @@ function deleteExpensesSheet(payload, emp) {
   if (role !== 'admin') throw new Error('حذف ورقة المصاريف متاح للإداري (admin) فقط.');
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
-  const sheet = getExpensesSheet_(dateKey, false);
-  if (!sheet) throw new Error('لا توجد ورقة مصاريف لهذا التاريخ.');
+  const governorate = String(payload.governorate || '').trim();
+  const enteredBy = String(payload.enteredBy || '').trim();
+  const sheet = getExpensesSheet_(dateKey, governorate, enteredBy, false);
+  if (!sheet) throw new Error('لا توجد ورقة مصاريف مطابقة.');
   aSheet.deleteSheet(sheet);
-  clearExpensesIndexRow_(dateKey);
+  clearExpensesIndexRow_(dateKey, governorate, enteredBy);
   SpreadsheetApp.flush();
-  return { status: 'success', dateKey, message: 'تم حذف ورقة المصاريف.' };
+  return { status: 'success', dateKey: dateKey, governorate: governorate, enteredBy: enteredBy, message: 'تم حذف ورقة المصاريف.' };
 }
 
 function approveExpenses(payload, emp) {
@@ -4851,14 +5047,16 @@ function approveExpenses(payload, emp) {
   }
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
-  if (!getExpensesSheet_(dateKey, false)) throw new Error('لا توجد ورقة مصاريف لهذا التاريخ.');
-  const meta = readExpensesIndexRow_(dateKey) || {};
-  const enteredBy = String(meta['أدخلها'] || '').trim();
-  if (emp && !canManageExpensesEntry_(emp, enteredBy)) {
+  const governorate = String(payload.governorate || '').trim();
+  const enteredBy = String(payload.enteredBy || '').trim();
+  if (!getExpensesSheet_(dateKey, governorate, enteredBy, false)) throw new Error('لا توجد ورقة مصاريف مطابقة.');
+  const meta = readExpensesIndexRow_(dateKey, governorate, enteredBy) || {};
+  const owner = String(meta['أدخلها'] || enteredBy || '').trim();
+  if (emp && !canManageExpensesEntry_(emp, owner)) {
     throw new Error('لا يمكنك اعتماد مصاريف خارج نطاق فريقك.');
   }
   const actor = String((emp && emp.name) || payload.userName || '').trim();
-  writeExpensesIndex_(dateKey, {
+  writeExpensesIndex_(dateKey, governorate || meta['المحافظة'], owner, {
     'الحالة': EXPENSES_STATUS_APPROVED,
     'سبب الرفض': '',
     'معتمد/رافض': actor,
@@ -4866,7 +5064,7 @@ function approveExpenses(payload, emp) {
     'آخر معدِّل': actor
   });
   SpreadsheetApp.flush();
-  return { status: 'success', dateKey, message: 'تم اعتماد ورقة المصاريف.' };
+  return { status: 'success', dateKey: dateKey, message: 'تم اعتماد ورقة المصاريف.' };
 }
 
 function rejectExpenses(payload, emp) {
@@ -4877,16 +5075,18 @@ function rejectExpenses(payload, emp) {
   }
   const dateKey = expensesDateKey_(payload.date);
   if (!dateKey) throw new Error('التاريخ غير صالح.');
-  if (!getExpensesSheet_(dateKey, false)) throw new Error('لا توجد ورقة مصاريف لهذا التاريخ.');
+  const governorate = String(payload.governorate || '').trim();
+  const enteredBy = String(payload.enteredBy || '').trim();
+  if (!getExpensesSheet_(dateKey, governorate, enteredBy, false)) throw new Error('لا توجد ورقة مصاريف مطابقة.');
   const reason = String(payload.reason || '').trim();
   if (!reason) throw new Error('يرجى كتابة سبب الرفض.');
-  const meta = readExpensesIndexRow_(dateKey) || {};
-  const enteredBy = String(meta['أدخلها'] || '').trim();
-  if (emp && !canManageExpensesEntry_(emp, enteredBy)) {
+  const meta = readExpensesIndexRow_(dateKey, governorate, enteredBy) || {};
+  const owner = String(meta['أدخلها'] || enteredBy || '').trim();
+  if (emp && !canManageExpensesEntry_(emp, owner)) {
     throw new Error('لا يمكنك رفض مصاريف خارج نطاق فريقك.');
   }
   const actor = String((emp && emp.name) || payload.userName || '').trim();
-  writeExpensesIndex_(dateKey, {
+  writeExpensesIndex_(dateKey, governorate || meta['المحافظة'], owner, {
     'الحالة': EXPENSES_STATUS_REJECTED,
     'سبب الرفض': reason,
     'معتمد/رافض': actor,
@@ -4894,7 +5094,7 @@ function rejectExpenses(payload, emp) {
     'آخر معدِّل': actor
   });
   SpreadsheetApp.flush();
-  return { status: 'success', dateKey, message: 'تم رفض ورقة المصاريف.' };
+  return { status: 'success', dateKey: dateKey, message: 'تم رفض ورقة المصاريف.' };
 }
 
 // ===============================================================

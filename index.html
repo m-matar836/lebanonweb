@@ -2433,7 +2433,7 @@
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', async () => {
                 try {
-                    const reg = await navigator.serviceWorker.register('./service-worker.js?v=166', { updateViaCache: 'none' });
+                    const reg = await navigator.serviceWorker.register('./service-worker.js?v=168', { updateViaCache: 'none' });
                     let updateReloadStarted = false;
                     const reloadForUpdate = () => {
                         if (updateReloadStarted) return;
@@ -2453,7 +2453,7 @@
                             });
                             if (!response.ok) return;
                             const manifest = await response.json();
-                            if (manifest && manifest.build && manifest.build !== 'v166') reloadForUpdate();
+                            if (manifest && manifest.build && manifest.build !== 'v168') reloadForUpdate();
                         } catch (e) { /* لا نوقف التطبيق عند فشل فحص التحديث */ }
                     };
                     checkForSiteUpdate();
