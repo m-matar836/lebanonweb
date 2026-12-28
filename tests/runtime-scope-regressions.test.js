@@ -31,7 +31,11 @@ for (const [file, fn] of [['page-attendance.js', 'reviewAttendance'], ['page-mov
 
 test('every sheet action handler wired in page-expenses.js is defined', () => {
   const src = read('page-expenses.js');
-  const used = new Set([...src.matchAll(/\b(\w+SheetHandler)\(btn\.dataset\.date\)/g)].map(m => m[1]));
-  assert.ok(used.size >= 3);
-  for (const name of used) assert.match(src, new RegExp(`function ${name}\\(`), `${name} must be defined`);
+  for (const name of ['deleteSheetHandler', 'approveSheetHandler', 'rejectSheetHandler']) {
+    assert.ok(src.includes(name + '(') || src.includes(name + ' ('), name + ' must be referenced');
+    assert.ok(
+      src.includes('function ' + name) || src.includes('async function ' + name),
+      name + ' must be defined'
+    );
+  }
 });

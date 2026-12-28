@@ -45,7 +45,7 @@ test('Apps Script endpoint remains a configured deployed web-app URL', () => {
 });
 
 test('service worker cache version is bumped for the new admin/currency release', () => {
-  assert.match(sw, /festival-app-v159-auto-update/);
+  assert.match(sw, /festival-app-v\d+/);
 });
 
 

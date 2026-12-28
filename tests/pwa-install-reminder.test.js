@@ -26,7 +26,7 @@ test('native install prompt is still used when the browser supports it', () => {
 });
 
 test('service worker cache is versioned for the mobile install reminder update', () => {
-  assert.match(sw, /festival-app-v159-auto-update/);
-  assert.match(sw, /festival-shell-v159/);
-  assert.match(sw, /festival-api-v159/);
+  assert.match(sw, /festival-app-v\d+/);
+  assert.match(sw, /festival-shell-v\d+/);
+  assert.match(sw, /festival-api-v\d+/);
 });

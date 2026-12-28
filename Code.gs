@@ -1129,7 +1129,7 @@ function editFestivalMovement(payload, emp) {
   const invoiceNumber = String(payload.invoiceNumber || '').trim();
   if (!item) throw new Error('اسم المادة مطلوب');
   if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('الكمية يجب أن تكون رقماً أكبر من 0');
-  if (operation !== 'سحب' && operation !== 'مرتجع') throw new Error('نوع العملية يجب أن يكون "سحب" أو "مرتجع"');
+  if (operation !== 'سحب' && operation !== 'مرتجع' && operation !== 'صرف') throw new Error('نوع العملية يجب أن يكون "سحب" أو "مرتجع" أو "صرف"');
 
   const requesterId = String((emp && emp.id) || payload.createdById || '').trim();
   const requesterRole = String((emp && emp.systemRole) || '').trim().toLowerCase();
@@ -3157,7 +3157,7 @@ function addFestivalMovement(payload) {
     const invoiceNumber = String((it && it.invoiceNumber) || '').trim();
     if (!item) throw new Error('اسم المادة مطلوب');
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('الكمية يجب أن تكون رقماً أكبر من صفر (المادة: ' + item + ')');
-    if (operation !== 'سحب' && operation !== 'مرتجع') throw new Error('العملية يجب أن تكون "سحب" أو "مرتجع" (المادة: ' + item + ')');
+    if (operation !== 'سحب' && operation !== 'مرتجع' && operation !== 'صرف') throw new Error('العملية يجب أن تكون "سحب" أو "مرتجع" أو "صرف" (المادة: ' + item + ')');
     return [reportId, item, quantity, operation, now, createdById, createdByName, invoiceNumber];
   });
 

@@ -1009,37 +1009,59 @@ expenses: Array.from(expensesTableBody.querySelectorAll('tr')).map(r => ({
         .trim()
         .replace(/\s+/g, ' ');
 
-    // تصنيف مرن: ورقة Products قد تفتقد عمود «تصنيف المادة» أو تستعمل صيغة أخرى،
-    // والمطابقة بالنص الحرفي كانت تُفرغ القائمة بالكامل. نُطبّع ما نستطيعه.
+    // تصنيف مرن ومستقل: ورقة Products قد تفتقد عمود «تصنيف المادة» أو تستعمل
+    // صيغة أخرى. نفس اسم المادة قد يظهر كـ«مادة بيعية» وكـ«مادة تذوق» (بحملات
+    // مختلفة أو حتى بنفس الحملة). الفحص مستقل لكل نوع حتى تظهر المادة في
+    // قائمة البيع وقائمة التذوق معاً إن وُجد التصنيفان، بدل أن يطغى البيع.
     const CATEGORY_SALE = 'مادة بيعية';
     const CATEGORY_TASTING = 'مادة تذوق';
+    const hasSaleCategory = (value) => {
+        const t = normalizeCategory(value).toLowerCase();
+        return !t ? false : /(بيع|بيعه|sale|sell)/.test(t);
+    };
+    const hasTastingCategory = (value) => {
+        const t = normalizeCategory(value).toLowerCase();
+        return !t ? false : /(تذوق|tast|sampl)/.test(t);
+    };
+    // يُطبّع التصنيف للعرض/الدمج دون أن يلغي أحد النوعين عند وجود الاثنين.
     const classifyCategory = (value) => {
         const raw = normalizeCategory(value);
         if (!raw) return '';
-        const t = raw.toLowerCase();
-        if (/(بيع|بيعه|sale|sell)/.test(t)) return CATEGORY_SALE;
-        if (/(تذوق|tast|sampl)/.test(t)) return CATEGORY_TASTING;
+        const sale = hasSaleCategory(raw);
+        const tasting = hasTastingCategory(raw);
+        if (sale && tasting) return CATEGORY_SALE + '، ' + CATEGORY_TASTING;
+        if (sale) return CATEGORY_SALE;
+        if (tasting) return CATEGORY_TASTING;
         return raw;
     };
-    const isSaleCategory = (value) => classifyCategory(value) === CATEGORY_SALE;
-    const isTastingCategory = (value) => classifyCategory(value) === CATEGORY_TASTING;
+    const isSaleCategory = (value) => hasSaleCategory(value);
+    const isTastingCategory = (value) => hasTastingCategory(value);
 
     // اتحاد كل الحملات مع دمج صفّ واحد لكل اسم مادة.
-    // كان آخر صف يفوز فقط، فمادة «مادة تذوق» في حملة لاحقة كانت تُخفي نسخة
-    // «مادة بيعية» لنفس الاسم من قائمة البيع داخل الحملات التجميعية.
+    // عند تكرار الاسم: ندمج التصنيفات (بيع + تذوق) بدل أن يطغى آخر صف،
+    // فتظهر المادة في قائمة البيع وقائمة التذوق حسب التصنيف الفعلي.
     const getAllProductsMerged = () => {
         const merged = new Map();
         Object.values(DB.products || {}).flat().forEach(p => {
             if (!p || !p.name || isCancelledProduct(p)) return;
             const name = String(p.name).trim();
-            const category = classifyCategory(p.category);
+            // نحتفظ بالنص الأصلي للتصنيف ثم نطبّعه عند الدمج حتى لا نفقد
+            // أحد النوعين قبل فحص القوائم.
+            const category = normalizeCategory(p.category);
             const found = merged.get(name);
             if (!found) {
-                merged.set(name, { ...p, name, category });
+                merged.set(name, { ...p, name, category: classifyCategory(category) || category });
                 return;
             }
             // ادمج سمات الاسم: إن كان بيعاً أو تذوقاً في أي حملة يبقى كذلك هنا.
-            const mergedCats = new Set([found.category, category].filter(Boolean));
+            const mergedCats = new Set();
+            [found.category, category].filter(Boolean).forEach(c => {
+                if (hasSaleCategory(c)) mergedCats.add(CATEGORY_SALE);
+                if (hasTastingCategory(c)) mergedCats.add(CATEGORY_TASTING);
+                // أي تصنيف آخر غير معروف نحتفظ به كنص
+                const norm = normalizeCategory(c);
+                if (norm && !hasSaleCategory(norm) && !hasTastingCategory(norm)) mergedCats.add(norm);
+            });
             found.category = Array.from(mergedCats).join('، ');
             if (!normalizeBarcode(found.barcode) && normalizeBarcode(p.barcode)) found.barcode = p.barcode;
             if (!Number(found.price) && Number(p.price)) found.price = Number(p.price);

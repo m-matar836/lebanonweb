@@ -2,8 +2,9 @@
 //   6. منطق صفحة سحب / مرتجع مواد (materialsMovement.html) — مبنية على المستخدم
 // ===================================================================
 // تعرض هذه الصفحة محصلة المستخدم الحالي (سحب/مرتجع/صرف/مبيعات).
-// المبيعات تُرسل يدوياً بعد اختيار التقرير المستهدف، بينما المصاريف تُسجّل تلقائياً
-// كحركة "صرف" في festivalMovement عند حفظ أو تعديل أي تقرير.
+// المبيعات تُرسل يدوياً بعد اختيار التقرير المستهدف.
+// حركة "صرف" تُسجّل يدوياً من هذه الصفحة، وكذلك تلقائياً من جدول المصاريف
+// عند حفظ أو تعديل تقرير "ترويج وبيع مباشر"، وتُطرح من المتبقي في المحصلة.
 const DIRECT_SALE_EVENT_NAME = 'ترويج وبيع مباشر';
 async function handleMaterialsMovementPage() {
     const currentUser = JSON.parse(localStorage.getItem('currentUser')) || JSON.parse(sessionStorage.getItem('currentUser'));
@@ -59,11 +60,17 @@ async function handleMaterialsMovementPage() {
     };
 
     // كل مواد كل الحملات مجمّعة (بدون تكرار)، لأن الصفحة لم تعد مرتبطة بحملة/تقرير واحد.
+    // تظهر فقط مواد التذوق: أي تصنيف فيه «تذوق» / tast / sampl (مثل «مادة تذوق»
+    // أو «مادة بيعية، مادة تذوق» بعد الدمج). مواد البيع الخالصة لا تظهر هنا.
+    function isTastingProductCategory(category) {
+        const t = String(category ?? '').trim().toLowerCase();
+        return !t ? false : /(تذوق|tast|sampl)/.test(t);
+    }
     function getAllSellableProducts() {
         if (!DB || !DB.products) return [];
         const map = new Map();
         Object.values(DB.products).flat().forEach(p => {
-            if (p && p.name && String(p.category ?? '').trim() === 'مادة تذوق' && !isCancelledProduct(p) && !map.has(p.name)) {
+            if (p && p.name && isTastingProductCategory(p.category) && !isCancelledProduct(p) && !map.has(p.name)) {
                 map.set(p.name, p);
             }
         });
@@ -91,6 +98,7 @@ async function handleMaterialsMovementPage() {
                 <select class="form-select movement-operation">
                     <option value="سحب">سحب</option>
                     <option value="مرتجع">مرتجع</option>
+                    <option value="صرف">صرف</option>
                 </select>
             </td>
             <td class="text-center">
@@ -179,7 +187,7 @@ async function handleMaterialsMovementPage() {
     function operationBadge(operation) {
         if (operation === 'سحب') return '<span class="badge bg-danger">سحب</span>';
         if (operation === 'مرتجع') return '<span class="badge bg-success">مرتجع</span>';
-        if (operation === 'صرف') return '<span class="badge bg-warning text-dark">صرف (تلقائي)</span>';
+        if (operation === 'صرف') return '<span class="badge bg-warning text-dark">صرف</span>';
         if (operation === 'مبيعات') return '<span class="badge bg-primary">مبيعات</span>';
         return `<span class="badge bg-secondary">${operation}</span>`;
     }
