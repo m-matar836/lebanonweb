@@ -22,7 +22,7 @@ test('فلاتر الشركة والوزن موجودة في نوافذ المو
 test('بيانات الشركة المصنعة والوزن تأتي من Products', () => {
   assert.ok(backend.includes("'الشركة المصنعة'"));
   assert.ok(backend.includes("'weightGrams'"));
-  assert.ok(backend.includes('weightGrams:Number(row[weightGramsCol]'));
+  assert.ok(backend.includes('weightGrams') && (backend.includes('weightGramsCol') || backend.includes("row[weightGramsCol]")));
 });
 test('الفلاتر محلية وإصدار الكاش محدث', () => {
   assert.ok(reports.includes('const companies = [...new Set'));

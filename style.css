@@ -3209,3 +3209,65 @@ body.page-access-read textarea:not([readonly]) {
   text-align: center;
   font-weight: normal;
 }
+
+/* تثبيت عمود التاريخ يمين (RTL) عند التمرير الأفقي لنقاط الخطة */
+.monthly-plan-table-wrap { overflow: auto; max-width: 100%; position: relative; }
+#mpExcelGrid th.mp-sticky-col,
+#mpExcelGrid td.mp-sticky-col {
+  position: sticky;
+  right: 0;
+  left: auto;
+  z-index: 3;
+  background: var(--bs-body-bg, #fff);
+  box-shadow: -2px 0 4px rgba(0,0,0,.08);
+}
+#mpExcelGrid thead th.mp-sticky-col {
+  z-index: 4;
+  background: var(--bs-table-bg, #f8f9fa);
+}
+html[data-bs-theme="dark"] #mpExcelGrid th.mp-sticky-col,
+html[data-bs-theme="dark"] #mpExcelGrid td.mp-sticky-col,
+.dark-mode #mpExcelGrid th.mp-sticky-col,
+.dark-mode #mpExcelGrid td.mp-sticky-col {
+  background: #1e1e2f;
+}
+
+
+/* ================================================================ */
+/* sidebar scroll + install button (minimal)                        */
+/* ================================================================ */
+/* sidebar scroll fix */
+.app-sidebar {
+    overflow: hidden; /* التمرير داخل القائمة فقط */
+}
+.app-sidebar .sidebar-header,
+.app-sidebar .sidebar-footer {
+    flex-shrink: 0;
+}
+.app-sidebar .sidebar-nav {
+    flex: 1 1 auto;
+    min-height: 0;          /* ضروري ليعمل overflow داخل flex */
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-bottom: .5rem;
+}
+#sidebarInstallPwaRow {
+    font-weight: 700;
+    border-radius: 12px;
+}
+body.pwa-installed #sidebarInstallPwaBtn,
+body.pwa-installed #sidebarInstallPwaHelp {
+    display: none !important;
+}
+#sidebarInstallPwaBtn {
+    font-weight: 700;
+    border-radius: 12px;
+}
+#sidebarInstallPwaHelp {
+    background: var(--primary-tint, #eef2ff);
+    border-radius: 10px;
+    padding: .55rem .7rem;
+}
+

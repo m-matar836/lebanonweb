@@ -93,7 +93,7 @@ async function handleMonthlyPlanPage(event) {
         const month = String(monthInput.value || currentMonthKey());
         const [yy, mm] = month.split('-').map(Number);
         const days = new Date(yy, mm, 0).getDate();
-        let top = `<tr><th rowspan="3" style="min-width:110px">التاريخ</th><th colspan="${excelPointCount * 2}" class="text-center bg-light">خطة ختامية</th></tr><tr>`;
+        let top = `<tr><th rowspan="3" class="mp-sticky-col" style="min-width:110px">التاريخ</th><th colspan="${excelPointCount * 2}" class="text-center bg-light">خطة ختامية</th></tr><tr>`;
         for (let i = 1; i <= excelPointCount; i++) top += `<th colspan="2" class="text-center">فريق ${i}</th>`;
         top += '</tr><tr>';
         for (let i = 1; i <= excelPointCount; i++) top += '<th>النقطة</th><th>المكان</th>';
@@ -103,7 +103,7 @@ async function handleMonthlyPlanPage(event) {
         const body = [];
         for (let d = 1; d <= days; d++) {
             const data = ensureExcelDay(d);
-            let row = `<tr><th>${esc(data.date)}</th>`;
+            let row = `<tr><th class="mp-sticky-col">${esc(data.date)}</th>`;
             for (let i = 0; i < excelPointCount; i++) {
                 const v = data.final[i] || { point: '', place: '' };
                 row += `<td><input class="form-control form-control-sm mp-excel-cell" data-date="${esc(data.date)}" data-index="${i}" data-field="point" value="${esc(v.point || '')}" placeholder="النقطة"></td>`;
@@ -127,14 +127,19 @@ async function handleMonthlyPlanPage(event) {
                 const point = String(t.point || '').trim();
                 const place = String(t.place || '').trim();
                 if (!point && !place) return;
+                let actorName = '';
+                try {
+                    const u = JSON.parse(localStorage.getItem('currentUser') || sessionStorage.getItem('currentUser') || 'null');
+                    actorName = String(u?.name || u?.username || '').trim();
+                } catch (e) {}
                 items.push({
                     date,
                     governorate: gov,
                     marketName: point || '—',
-                    region: place || '—', // المكان
+                    region: place || '—',
                     status: 'مخطط',
                     notes: 'خطة ختامية',
-                    team: `فريق ${idx + 1}`
+                    team: actorName ? `${actorName} · فريق ${idx + 1}` : `فريق ${idx + 1}`
                 });
             });
         });

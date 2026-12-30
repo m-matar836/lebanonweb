@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="style.css">
     <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <meta name="theme-color" content="#4f46e5">
     <script>
       // امنع وميض شاشة الدخول عند وجود جلسة محفوظة، لكن لا تترك الصفحة بيضاء إذا تعطل تحميل أحد السكربتات.
@@ -180,6 +181,7 @@
                     <li><a class="nav-link nav-link-history" data-route="history" href="#/history"><i class="fa-solid fa-clock-rotate-left me-2"></i><span>سجل التعديلات</span></a></li>
                     <li><a class="nav-link nav-link-expenses" data-route="expenses" href="#/expenses"><i class="fa-solid fa-money-bill-transfer me-2"></i><span>المصاريف</span></a></li>
                     <li><a class="nav-link nav-link-monthly-plan" data-route="monthly-plan" href="#/monthly-plan"><i class="fa-solid fa-calendar-days me-2"></i><span>الخطة الشهرية</span></a></li>
+                    <li><a class="nav-link nav-link-orders" data-route="orders" href="#/orders"><i class="fa-solid fa-cart-shopping me-2"></i><span>الطلبيات</span></a></li>
                     <li><a class="nav-link nav-link-movement" data-route="movement" href="#/movement"><i class="fa-solid fa-boxes-stacked me-2"></i><span>سحب / مرتجع مواد</span></a></li>
                     <li><a class="nav-link nav-link-attendance" data-route="attendance" href="#/attendance"><i class="fa-solid fa-user-clock me-2"></i><span>الدوام</span></a></li>
                     <li><a class="nav-link nav-link-salary" data-route="salary" href="#/salary"><i class="fa-solid fa-hand-holding-dollar me-2"></i><span>السلف المالية</span></a></li> 
@@ -195,6 +197,10 @@
                 </ul>
             </nav>
             <div class="sidebar-footer p-3 border-top">
+                <button type="button" class="btn btn-success w-100 mb-2" id="sidebarInstallPwaBtn" title="تثبيت التطبيق على الجوال">
+                    <i class="fa-solid fa-mobile-screen-button me-1"></i><span id="sidebarInstallPwaLabel">تثبيت التطبيق على الجوال</span>
+                </button>
+                <div id="sidebarInstallPwaHelp" class="small text-muted mb-2 d-none" style="line-height:1.7"></div>
                 <span id="syncPendingBadge" class="badge bg-warning text-dark d-none d-block mb-2" title="عناصر بانتظار المزامنة">0</span>
                 <!-- عناصر المستخدم للجوال: ترحيب + تحديث + وضع داكن + تسجيل خروج -->
                 <div class="sidebar-user-controls d-md-none">
@@ -1548,6 +1554,84 @@
         </section>
 
         <!-- ============ السلف المالية ============ -->
+        
+            <section id="view-orders" class="d-none">
+                <div class="page-hero mb-3">
+                    <div class="page-hero-inner">
+                        <div class="page-hero-icon"><i class="fa-solid fa-cart-shopping"></i></div>
+                        <div>
+                            <h1 class="page-hero-title">الطلبيات</h1>
+                            <p class="page-hero-sub">تسجيل طلبية مواد حسب المحافظة والمنفّذ</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="card form-card mb-3">
+                    <div class="card-header"><strong><i class="fa-solid fa-plus me-2"></i>طلبية جديدة</strong></div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">المحافظة</label>
+                                <select id="ordGovernorate" class="form-select" required></select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold">منفّذ الطلبية</label>
+                                <select id="ordExecutor" class="form-select" required></select>
+                            </div>
+                            <div class="col-md-12">
+                                <label class="form-label fw-bold">بيان الطلبية</label>
+                                <input type="text" id="ordStatement" class="form-control" placeholder="اكتب بيان الطلبية...">
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mt-3 mb-2">
+                            <strong>المواد</strong>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="ordAddProductsBtn"><i class="fa-solid fa-boxes-stacked me-1"></i>إضافة مواد</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered align-middle mb-0">
+                                <thead class="table-light"><tr><th>المادة</th><th style="width:100px">الوحدة</th><th style="width:120px">الكمية</th><th style="width:60px"></th></tr></thead>
+                                <tbody id="ordItemsBody"></tbody>
+                            </table>
+                        </div>
+                        <div class="mt-3 d-flex gap-2 align-items-center">
+                            <button type="button" class="btn btn-success" id="ordSaveBtn"><i class="fa-solid fa-floppy-disk me-1"></i>حفظ الطلبية</button>
+                            <span id="ordStatus" class="small text-muted"></span>
+                        </div>
+                    </div>
+                </div>
+                <div class="card form-card">
+                    <div class="card-header"><strong><i class="fa-solid fa-clock-rotate-left me-2"></i>سجل الطلبيات</strong></div>
+                    <div class="card-body table-responsive">
+                        <table class="table table-sm table-hover align-middle">
+                            <thead class="table-light"><tr><th>التاريخ</th><th>المحافظة</th><th>البيان</th><th>المنفّذ</th><th>المواد (مع الوحدة)</th><th>أُنشئت بواسطة</th><th style="width:70px">تصدير</th></tr></thead>
+                            <tbody id="ordHistoryBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal fade" id="ordProductModal" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title">اختيار المواد</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            </div>
+                            <div class="modal-body">
+                                <input type="text" id="ordProductSearch" class="form-control mb-2" placeholder="ابحث عن مادة...">
+                                <div class="table-responsive">
+                                    <table class="table table-hover table-sm" id="ordProductTable">
+                                        <thead><tr><th style="width:50px">اختيار</th><th>اسم المادة</th><th>التصنيف</th><th>الوحدة</th></tr></thead>
+                                        <tbody></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+                                <button type="button" class="btn btn-primary" id="ordAddSelectedBtn">إضافة المحدد</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
         <section id="view-salary" class="d-none">
             <div class="row g-3">
                 <div class="col-lg-5">
@@ -2414,6 +2498,7 @@
     <script src="core-ui.js" defer></script>
     <script src="core.js" defer></script>
     <script src="page-monthly-plan.js" defer></script>
+    <script src="page-orders.js" defer></script>
     <script src="page-login.js" defer></script>
     <script src="page-reports.js" defer></script>
     <script src="page-direct-sales.js" defer></script>
@@ -2433,7 +2518,7 @@
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', async () => {
                 try {
-                    const reg = await navigator.serviceWorker.register('./service-worker.js?v=171', { updateViaCache: 'none' });
+                    const reg = await navigator.serviceWorker.register('./service-worker.js?v=174pwa2', { updateViaCache: 'none' });
                     let updateReloadStarted = false;
                     const reloadForUpdate = () => {
                         if (updateReloadStarted) return;
@@ -2453,7 +2538,7 @@
                             });
                             if (!response.ok) return;
                             const manifest = await response.json();
-                            if (manifest && manifest.build && manifest.build !== 'v171') reloadForUpdate();
+                            if (manifest && manifest.build && manifest.build !== 'v174-pwa-one-btn') reloadForUpdate();
                         } catch (e) { /* لا نوقف التطبيق عند فشل فحص التحديث */ }
                     };
                     checkForSiteUpdate();

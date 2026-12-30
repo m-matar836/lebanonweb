@@ -596,6 +596,7 @@ function doGet(e) {
       case "getMyPagePermissions": response = getMyPagePermissions_(emp, e.parameter || {}); break;
       case "getUserPagePermissionsAdmin": response = getUserPagePermissionsAdmin_(emp); break;
       case "getNotifications": response = getNotifications_(emp, e.parameter.limit); break;
+      case "getOrders": response = getOrders_(emp); break;
       // مصاريف — ورقة لكل موظف + محافظة + يوم.
       case "getExpensesOptions": response = getExpensesOptions(); break;
       case "getExpensesByDate": response = getExpensesByDate(e.parameter.date, emp, {
@@ -667,7 +668,9 @@ function doPost(e) {
           response = saveDirectSalesReport_(payload, emp);
           break;
 
-         case "saveMonthlyPlan":
+         case "saveOrder":
+          response = saveOrder_(payload, emp); break;
+        case "saveMonthlyPlan":
   response = saveMonthlyPlan_(payload, emp);
   break;   
  
@@ -1000,7 +1003,17 @@ function submitAttendance(payload) {
     medicalReportUrl = saveMedicalReport_(fileBase64, payload.medicalReportFileName, payload.medicalReportMimeType);
   }
 
-  sheet.appendRow([new Date(),username,status,statement,notes,medicalReportUrl]);
+  let stamp = new Date();
+  const clientTs = payload && (payload.clientTimestamp || payload.timestamp || payload.recordedAt);
+  if (clientTs != null && clientTs !== '') {
+    const parsed = clientTs instanceof Date ? clientTs : new Date(clientTs);
+    if (!isNaN(parsed.getTime())) {
+      const nowMs = Date.now();
+      const t = parsed.getTime();
+      if (t <= nowMs + 5 * 60 * 1000 && t >= nowMs - 30 * 24 * 60 * 60 * 1000) stamp = parsed;
+    }
+  }
+  sheet.appendRow([stamp,username,status,statement,notes,medicalReportUrl]);
   sheet.getRange(sheet.getLastRow(),1).setNumberFormat("yyyy-MM-dd HH:mm:ss");
   return {status:"success",message:"تم تسجيل الدوام بنجاح"};
 }
@@ -1485,13 +1498,20 @@ function getTeamOptions(requesterId, requesterRole) {
   const users = getUsersLite();
   let list;
   if (role === 'admin') {
-    list = users.filter(u => u.id !== id);
+    // الأدمن يرى الجميع بما فيهم نفسه (صفحة السلف وغيرها).
+    list = users.slice();
   } else {
+    // المدير يرى نفسه + فريقه (getManagerTeamIds يتضمن الطالب).
     const allowedIds = new Set(getManagerTeamIds(id));
-    list = users.filter(u => u.id !== id && allowedIds.has(u.id));
+    list = users.filter(u => allowedIds.has(u.id));
   }
 
   list.sort((a,b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  const selfIdx = list.findIndex(u => String(u.id) === id);
+  if (selfIdx > 0) {
+    const self = list.splice(selfIdx, 1)[0];
+    list.unshift(self);
+  }
   return { status:'success', options: list.map(u => ({ id:u.id, name:u.name || u.username })) };
 }
 
@@ -1589,12 +1609,23 @@ function getInitialData(forceRefresh, emp) {
     const categoryCol = getColumnIndex(headers,['تصنيف المادة','category','التصنيف'],5);
     const cancelledCol = getColumnIndex(headers,['إلغاء المادة','cancelled','canceled','الغاء المادة'],6);
     const weightGramsCol = getColumnIndex(headers,['weightGrams','weight grams','وزن الغرام','الوزن'],-1);
+    const unitCol = getColumnIndex(headers,['unit','الوحدة','وحدة','وحدة القياس','uom'],-1);
     productRows.slice(1).forEach(row => {
       const campaign = String(row[campaignCol] ?? '').trim();
       const product = String(row[productCol] ?? '').trim();
       if (!campaign || !product || isCancelledValue(row[cancelledCol])) return;
       if (!products[campaign]) products[campaign] = [];
-      products[campaign].push({name:product, price:Number(row[priceCol]) || 0, company:String(row[companyCol] ?? '').trim(), manufacturer:String(row[companyCol] ?? '').trim(), barcode:String(row[barcodeCol] ?? '').trim(), category:String(row[categoryCol] ?? '').trim(), weightGrams:Number(row[weightGramsCol] ?? 0) || 0});
+      const unitVal = unitCol >= 0 ? String(row[unitCol] ?? '').trim() : '';
+      products[campaign].push({
+        name: product,
+        price: Number(row[priceCol]) || 0,
+        company: String(row[companyCol] ?? '').trim(),
+        manufacturer: String(row[companyCol] ?? '').trim(),
+        barcode: String(row[barcodeCol] ?? '').trim(),
+        category: String(row[categoryCol] ?? '').trim(),
+        weightGrams: Number(row[weightGramsCol] ?? 0) || 0,
+        unit: unitVal || 'قطعة'
+      });
     });
   }
 
@@ -3525,7 +3556,7 @@ const USER_PAGE_PERMISSION_HEADERS_ = ['userId','username','allowedPagesJson','u
 const APP_PERMISSION_ROUTES_ = [
   'reports','direct-sales','expenses','history','movement','attendance','dashboard','salary',
   'complaints','complaints-opinion','complaints-bean','complaints-site',
-  'monthly-plan','exec-report','ads','report-center','notifications'
+  'monthly-plan','orders','exec-report','ads','report-center','notifications'
 ];
 const APP_PERMISSION_LABELS_ = {
   'reports':'إدخال التقارير', 'direct-sales':'تقرير البيع المباشر', 'expenses':'المصاريف', 'history':'سجل التعديلات',
@@ -3533,6 +3564,7 @@ const APP_PERMISSION_LABELS_ = {
   'salary':'السلف المالية', 'complaints':'الشكاوى والملاحظات',
   'complaints-opinion':'تبديل رأي', 'complaints-bean':'ملاحظات البن',
   'complaints-site':'ملاحظات السيتي', 'monthly-plan':'الخطة الشهرية',
+  'orders':'الطلبيات',
   'exec-report':'التقارير التنفيذية', 'ads':'الإعلانات', 'report-center':'مركز التقارير التحليلية', 'notifications':'الإشعارات'
 };
 const PAGE_PERMISSION_CACHE_PREFIX_ = 'user_page_perm_v1_';
@@ -3590,9 +3622,9 @@ function defaultPagesForEmployee_(emp) {
   const job = String(emp && (emp.jobPosition || '') || '').trim();
   if (role === 'admin') return APP_PERMISSION_ROUTES_.slice();
   if (role === 'manager') return APP_PERMISSION_ROUTES_.slice();
-  if (role === 'auditor') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan'];
+  if (role === 'auditor') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','orders'];
   if (role === 'user' && job === 'مروج') return ['attendance','salary'];
-  if (role === 'user') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan'];
+  if (role === 'user') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','orders'];
   return ['reports'];
 }
 
@@ -4119,8 +4151,8 @@ function markAllNotificationsRead_(emp) {
 function pageRoutesForAction_(method, action) {
   const maps = {
     GET: {
-      getMonthlyPlan:['monthly-plan'], getReports:['reports','history'], getReportsPage:['reports','history'],
-      getPaymentMethods:['reports','salary','expenses'], getUserProductPrices:['reports'], getTeamOptions:['salary','reports','expenses','attendance','movement','monthly-plan'],
+      getMonthlyPlan:['monthly-plan'], getOrders:['orders'], getReports:['reports','history'], getReportsPage:['reports','history'],
+      getPaymentMethods:['reports','salary','expenses'], getUserProductPrices:['reports'], getTeamOptions:['salary','reports','expenses','attendance','movement','monthly-plan','orders'],
       getReportById:['reports','history'], findProductByBarcode:['reports'], getCompetitorProducts:['reports'],
       getUserFestivalMovements:['movement'], getAttendance:['attendance'], getStatusOptions:['attendance'],
       getDashboardData:['dashboard'], getExecutiveReportData:['exec-report'], getMarketingReportData:['report-center'],
@@ -4129,7 +4161,7 @@ function pageRoutesForAction_(method, action) {
       getExpensesList:['expenses'], getSalaryAdvances:['salary']
     },
     POST: {
-      submitReport:['reports'], saveDirectSalesReport:['direct-sales'], saveMonthlyPlan:['monthly-plan'], saveUserProductPrice:['reports'],
+      submitReport:['reports'], saveDirectSalesReport:['direct-sales'], saveMonthlyPlan:['monthly-plan'], saveOrder:['orders'], saveUserProductPrice:['reports'],
       addLocation:['reports'], updateProductPrice:['reports'], addFestivalMovement:['movement'],
       closeOutUserTallyToSales:['movement'], submitAttendance:['attendance'], approveAttendance:['attendance'],
       approveAllAttendance:['attendance'], editAttendance:['attendance'], archiveOldAttendance:['attendance'],
@@ -5601,12 +5633,40 @@ const MONTHLY_PLANS_DETAILS_HEADERS = [
 ];
 
 function canAccessMonthlyPlanCoordinator_(emp, coordinatorName) {
-  // بعد تحويل حقل الخطة إلى «المحافظة» يُسمح لأي مستخدم مصادق بالعمل على خطة محافظته.
-  // الإبقاء على اسم الدالة للتوافق مع استدعاءات get/saveMonthlyPlan.
   const coord = String(coordinatorName || '').trim();
   if (!coord) return false;
   if (!emp || !emp.id) return false;
   return true;
+}
+function monthlyPlanAllowedNames_(emp) {
+  if (!emp) return new Set();
+  const role = String(emp.systemRole || emp.role || '').trim().toLowerCase();
+  if (role === 'admin') return null;
+  const users = getUsersLite();
+  const id = String(emp.id || '').trim();
+  const ids = role === 'manager' ? (getManagerTeamIds(id) || [id]) : [id];
+  const idSet = new Set(ids.map(String));
+  const names = new Set();
+  users.forEach(u => {
+    if (idSet.has(String(u.id))) {
+      if (u.name) names.add(normalizeName_(u.name));
+      if (u.username) names.add(normalizeName_(u.username));
+    }
+  });
+  if (emp.name) names.add(normalizeName_(emp.name));
+  if (emp.username) names.add(normalizeName_(emp.username));
+  return names;
+}
+function monthlyPlanItemVisible_(item, allowedNames) {
+  if (allowedNames === null) return true;
+  if (!allowedNames || !allowedNames.size) return false;
+  const team = String(item && item.team || '').trim();
+  const created = String(item && (item.createdBy || item.updatedBy || item.owner || '') || '').trim();
+  const hay = (team + ' ' + created).toLowerCase();
+  for (const n of allowedNames) {
+    if (n && hay.indexOf(n) !== -1) return true;
+  }
+  return false;
 }
 
 
@@ -6015,6 +6075,10 @@ function getMonthlyPlan_(monthKey, coordinator, emp) {
     });
   }
 
+  var allowedNames = monthlyPlanAllowedNames_(emp);
+  if (allowedNames !== null) {
+    items = items.filter(function (it) { return monthlyPlanItemVisible_(it, allowedNames); });
+  }
   items.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
   return {
     status: 'success',
@@ -6145,7 +6209,7 @@ function saveMonthlyPlan_(payload, emp) {
       region: String(it.region || it.place || it.campaign || '').trim(), // المكان
       status: String(it.status || 'مخطط').trim() || 'مخطط',
       notes: String(it.notes || '').trim(),
-      team: String(it.team || '').trim()
+      team: String(it.team || '').trim() || String(actor || '').trim()
     };
     MONTHLY_PLANS_DETAILS_HEADERS.forEach(function (h) {
       var colPos = didx(h);
@@ -8911,4 +8975,112 @@ function execCollectSiteOperationalReadings_(dateFrom, dateTo, emp) {
     }
   } catch (eExp) {}
   return readings;
+}
+
+
+// =====================================================================
+// الطلبيات (Orders) — محافظة + بيان + منفّذ + مواد
+// =====================================================================
+const ORDERS_SHEET_NAME = 'Orders';
+const ORDERS_HEADERS = ['id','createdAt','governorate','statement','executorId','executorName','itemsJson','createdById','createdByName'];
+
+function ensureOrdersSheet_() {
+  let sh = aSheet.getSheetByName(ORDERS_SHEET_NAME);
+  if (!sh) {
+    sh = aSheet.insertSheet(ORDERS_SHEET_NAME);
+    sh.getRange(1,1,1,ORDERS_HEADERS.length).setValues([ORDERS_HEADERS]);
+    sh.setFrozenRows(1);
+    return sh;
+  }
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1,1,1,ORDERS_HEADERS.length).setValues([ORDERS_HEADERS]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function saveOrder_(payload, emp) {
+  payload = payload || {};
+  const governorate = String(payload.governorate || '').trim();
+  const statement = String(payload.statement || '').trim();
+  let executorId = String(payload.executorId || '').trim();
+  let executorName = String(payload.executorName || '').trim();
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  if (!governorate) throw new Error('المحافظة مطلوبة');
+  if (!statement) throw new Error('بيان الطلبية مطلوب');
+  if (!items.length) throw new Error('أضف مادة واحدة على الأقل');
+
+  const role = String(emp && emp.systemRole || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'manager') {
+    executorId = String(emp.id || '').trim();
+    executorName = String(emp.name || emp.username || '').trim();
+  } else if (role === 'manager') {
+    const team = new Set((getManagerTeamIds(String(emp.id || '')) || []).map(String));
+    if (executorId && !team.has(executorId)) throw new Error('المنفّذ خارج فريقك');
+    if (!executorId) {
+      executorId = String(emp.id || '').trim();
+      executorName = String(emp.name || '').trim();
+    }
+  }
+  if (!executorId && !executorName) throw new Error('منفّذ الطلبية مطلوب');
+
+  const cleanItems = items.map(it => ({
+    name: String(it.name || it.product || '').trim(),
+    unit: String(it.unit || '').trim() || 'قطعة',
+    quantity: Number(it.quantity) || 0,
+    barcode: String(it.barcode || '').trim(),
+    category: String(it.category || '').trim()
+  })).filter(it => it.name && it.quantity > 0);
+  if (!cleanItems.length) throw new Error('الكميات غير صحيحة');
+
+  const sh = ensureOrdersSheet_();
+  const id = 'ord-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const now = new Date();
+  sh.appendRow([
+    id, now, governorate, statement, executorId, executorName,
+    JSON.stringify(cleanItems),
+    String(emp && emp.id || ''),
+    String(emp && emp.name || '')
+  ]);
+  sh.getRange(sh.getLastRow(), 2).setNumberFormat('yyyy-mm-dd hh:mm:ss');
+  return { status: 'success', id: id, message: 'تم حفظ الطلبية بنجاح' };
+}
+
+function getOrders_(emp) {
+  const sh = ensureOrdersSheet_();
+  if (sh.getLastRow() < 2) return { status: 'success', orders: [] };
+  const values = sh.getDataRange().getValues();
+  const headers = values[0].map(h => String(h || '').trim());
+  const idx = name => headers.indexOf(name);
+  const role = String(emp && emp.systemRole || '').trim().toLowerCase();
+  const id = String(emp && emp.id || '').trim();
+  let allowedIds = null;
+  if (role === 'manager') allowedIds = new Set((getManagerTeamIds(id) || []).map(String));
+  else if (role !== 'admin') allowedIds = new Set([id]);
+
+  const orders = [];
+  for (let i = 1; i < values.length; i++) {
+    const r = values[i];
+    const createdById = String(r[idx('createdById')] || '').trim();
+    const executorId = String(r[idx('executorId')] || '').trim();
+    if (allowedIds) {
+      if (!allowedIds.has(createdById) && !allowedIds.has(executorId)) continue;
+    }
+    let items = [];
+    try { items = JSON.parse(String(r[idx('itemsJson')] || '[]')); } catch (e) { items = []; }
+    const createdAt = r[idx('createdAt')];
+    orders.push({
+      id: String(r[idx('id')] || ''),
+      createdAt: createdAt instanceof Date ? Utilities.formatDate(createdAt, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(createdAt || ''),
+      governorate: String(r[idx('governorate')] || ''),
+      statement: String(r[idx('statement')] || ''),
+      executorId: executorId,
+      executorName: String(r[idx('executorName')] || ''),
+      items: items,
+      createdById: createdById,
+      createdByName: String(r[idx('createdByName')] || '')
+    });
+  }
+  orders.reverse();
+  return { status: 'success', orders: orders };
 }

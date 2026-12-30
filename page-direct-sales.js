@@ -13,6 +13,17 @@ function loadDsHtml5QrcodeLibrary(){if(typeof Html5Qrcode!=='undefined')return P
     const normalized=String(value).trim().replace(/[٬,]/g,'').replace(/[٫]/g,'.').replace(/[^0-9.\\-]/g,'');
     const n=Number(normalized);return Number.isFinite(n)&&n>=0?n:NaN;
   }
+  function isDsTastingCategory(cat){const s=String(cat||'').trim().toLowerCase();return !s?false:/(تذوق|tast|sampl)/.test(s);}
+  function isDsSaleCategory(cat){const s=String(cat||'').trim().toLowerCase();return !s?false:/(بيع|بيعه|sale|sell)/.test(s);}
+  function catalogForMode(mode){
+    if(mode==='tasting'){
+      const tasting=catalog.filter(p=>isDsTastingCategory(p.category));
+      return tasting.length?tasting:catalog.filter(p=>!isDsSaleCategory(p.category));
+    }
+    const sales=catalog.filter(p=>isDsSaleCategory(p.category));
+    if(sales.length)return sales;
+    return catalog.filter(p=>!isDsTastingCategory(p.category));
+  }
   function productPrice(p){
     if(!p)return 0;
     const priceFields=['price','salePrice','sellingPrice','unitPrice','productPrice','السعر','سعر البيع','سعر المادة','السعر للمادة','Price','PRICE'];
@@ -183,14 +194,15 @@ function loadDsHtml5QrcodeLibrary(){if(typeof Html5Qrcode!=='undefined')return P
   }
   function openProductPicker(mode, tableId='dsSalesTable'){
     pickerMode=mode;pickerTableId=tableId;ensureProductPicker();
-    const companies=[...new Set(catalog.map(p=>p.manufacturer).filter(Boolean))].sort();
-    const weights=[...new Set(catalog.map(p=>p.weightGrams).filter(x=>x>0))].sort((a,b)=>a-b);
+    const list=catalogForMode(mode);
+    const companies=[...new Set(list.map(p=>p.manufacturer).filter(Boolean))].sort();
+    const weights=[...new Set(list.map(p=>p.weightGrams).filter(x=>x>0))].sort((a,b)=>a-b);
     $('dsPickerCompany').innerHTML='<option value="">كل الشركات</option>'+companies.map(x=>`<option>${escapeHtml(x)}</option>`).join('');
     $('dsPickerWeight').innerHTML='<option value="">كل الأوزان</option>'+weights.map(x=>`<option value="${x}">${x} غ</option>`).join('');
     pickerSelectedCodes.clear();$('dsPickerSearch').value='';$('dsPickerCompany').value='';$('dsPickerWeight').value='';
-    $('dsProductPickerModal').querySelector('.modal-title').textContent=mode==='sales'?'اختيار مواد البيع':'اختيار مواد التذوق';
-    $('dsPickerRows').innerHTML=catalog.map(p=>`<tr><td><input type="checkbox" class="ds-picker-check" value="${escapeHtml(p.code)}"></td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.manufacturer||'—')}</td><td>${p.weightGrams?escapeHtml(p.weightGrams)+' غ':'—'}</td></tr>`).join('');
-    $('dsPickerCount').textContent=`${catalog.length} مادة`;
+    $('dsProductPickerModal').querySelector('.modal-title').textContent=mode==='sales'?'اختيار مواد البيع (مادة بيعية)':'اختيار مواد التذوق (مادة تذوق)';
+    const paint=()=>{const q=String($('dsPickerSearch').value||'').toLowerCase().trim();const co=String($('dsPickerCompany').value||'');const w=String($('dsPickerWeight').value||'');const filtered=list.filter(p=>(!q||`${p.name} ${p.barcode} ${p.code}`.toLowerCase().includes(q))&&(!co||p.manufacturer===co)&&(!w||String(p.weightGrams||0)===w));$('dsPickerRows').innerHTML=filtered.map(p=>`<tr><td><input type="checkbox" class="ds-picker-check" value="${escapeHtml(p.code)}" ${pickerSelectedCodes.has(String(p.code))?'checked':''}></td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.manufacturer||'—')}</td><td>${p.weightGrams?escapeHtml(p.weightGrams)+' غ':'—'}</td></tr>`).join('');$('dsPickerCount').textContent=`${filtered.length} / ${list.length} مادة`;};
+    $('dsPickerSearch').oninput=paint;$('dsPickerCompany').onchange=paint;$('dsPickerWeight').onchange=paint;paint();
     bootstrap.Modal.getOrCreateInstance($('dsProductPickerModal')).show();
   }
   
@@ -274,7 +286,39 @@ function loadDsHtml5QrcodeLibrary(){if(typeof Html5Qrcode!=='undefined')return P
     if(item.code){const p=catalog.find(x=>String(x.code)===String(item.code));tr.querySelector('.ds-unit').textContent=item.unit||p?.unit||'—';}
     calc();
   }
-  function createNextPriceSection(){
+  async function createNextPriceSection(){
+    // إعادة تحميل أسعار Products لحظياً للقسم الجديد
+    try {
+      if (navigator.onLine) {
+        const fresh = await apiGet('getInitialData', { forceRefresh: 1, v: (typeof APP_DB_VERSION !== 'undefined' ? APP_DB_VERSION : 'ds') + '_' + Date.now() });
+        if (fresh && fresh.status !== 'error' && fresh.products) {
+          const sheetProducts = Object.values(fresh.products || {}).flat().filter(p => p && String(p.name || '').trim());
+          const localByName = new Map((catalog || []).map(p => [String(p.name || '').trim().toLowerCase() + '\t' + String(p.category || '').trim().toLowerCase(), p]));
+          const seen = new Set();
+          if (sheetProducts.length) {
+            catalog = sheetProducts.map(p => {
+              const name = String(p.name || '').trim();
+              const catRaw = String(p.category || '').trim();
+              const key = name.toLowerCase() + '\t' + catRaw.toLowerCase();
+              if (seen.has(key)) return null;
+              seen.add(key);
+              const local = localByName.get(key) || {};
+              const sheetPrice = dsPriceNumber(p.price ?? p.salePrice ?? p['السعر'] ?? local.price);
+              const merged = {
+                ...local, ...p, name, category: catRaw,
+                code: String(local.code || p.barcode || name) + (catRaw ? ('-' + catRaw.slice(0, 8)) : ''),
+                unit: String(local.unit || p.unit || 'قطعة'),
+                price: Number.isFinite(sheetPrice) ? sheetPrice : 0,
+                barcode: String(p.barcode || local.barcode || '')
+              };
+              indexProductPrice(merged, merged.price);
+              return merged;
+            }).filter(Boolean);
+            try { window.appData = fresh; } catch (_) {}
+          }
+        }
+      }
+    } catch (e) { console.warn('تعذر تحديث أسعار Products للقسم الجديد', e); }
     const count=directSalesSections.length+1;
     if(count>4){showToast('يمكن إنشاء حتى خمسة أقسام فقط.',true);return;}
     const prevTable=directSalesSections.length?directSalesSections[directSalesSections.length-1].tableId:'dsSalesTable';
@@ -283,14 +327,70 @@ function loadDsHtml5QrcodeLibrary(){if(typeof Html5Qrcode!=='undefined')return P
     const bodyId=sectionId+'Body';
     card.innerHTML=`<div class="card-header ds-collapse-head d-flex justify-content-between align-items-center" role="button" tabindex="0" data-bs-toggle="collapse" data-bs-target="#${bodyId}" aria-expanded="true"><strong>القسم ${count+1} — تعديل سعر</strong><div class="d-flex gap-2 align-items-center"><span class="badge bg-info">السحب = مرتجع القسم السابق</span><i class="fa fa-chevron-down"></i></div></div><div id="${bodyId}" class="collapse show"><div class="card-body"><div class="d-flex justify-content-end mb-2"><button type="button" class="btn btn-sm btn-outline-danger ds-section-remove me-2">إلغاء هذا القسم</button><button type="button" class="btn btn-sm btn-outline-primary ds-section-add" data-table="${tableId}">إضافة مادة</button></div><div class="table-responsive"><table class="table table-sm align-middle" id="${tableId}"><thead></thead><tbody></tbody></table></div><div class="text-end fw-bold">إجمالي القسم: <span class="ds-section-total">0.00</span></div></div></div>`;
     const anchor=directSalesSections.length?$(directSalesSections[directSalesSections.length-1].sectionId):$('dsSalesTable').closest('.card');anchor.after(card);
-    const previous=[...$(prevTable).querySelectorAll('tbody tr')].map(tr=>({code:tr.querySelector('.ds-product').value,received:Number(tr.querySelector('.ds-returned').value)||0,returned:0,gifts:0,price:0})).filter(x=>x.code);
-    directSalesSections.push({tableId,sectionId});syncSalesTableHeaders();draftSoon();saveDraft(false);
-    card.querySelector('.ds-section-remove').addEventListener('click',()=>{const idx=directSalesSections.findIndex(x=>x.sectionId===sectionId);if(idx<0)return;directSalesSections.slice(idx).forEach(x=>$(x.sectionId)?.remove());directSalesSections=directSalesSections.slice(0,idx);calc();draftSoon();});
-    previous.forEach(item=>addLine(item,tableId));
-    card.querySelector('.ds-section-add').addEventListener('click',()=>openProductPicker('sales',tableId));
-    // أسعار الكتالوج هي الافتراضية، مع إمكانية تعديلها في كل قسم.
-    [...$(tableId).querySelectorAll('tbody tr')].forEach(tr=>{const p=catalog.find(x=>String(x.code)===tr.querySelector('.ds-product').value);if(p)tr.querySelector('.ds-price').value=productPrice(p);});
-    calc();draftSoon();
+    // نفس مواد القسم السابق: مرتجع السابق = سحب (مجموع) هذا القسم، والأسعار من Products مباشرة
+    const previous = [...$(prevTable).querySelectorAll('tbody tr')].map(tr => {
+      const sel = tr.querySelector('.ds-product');
+      const code = sel ? String(sel.value || '') : '';
+      const name = sel && sel.selectedOptions && sel.selectedOptions[0]
+        ? String(sel.selectedOptions[0].textContent || '').trim()
+        : '';
+      const returnedQty = Number(tr.querySelector('.ds-returned')?.value) || 0;
+      return { code, name, received: returnedQty, returned: 0, gifts: 0 };
+    }).filter(x => x.code || x.name);
+
+    directSalesSections.push({ tableId, sectionId });
+    syncSalesTableHeaders();
+    draftSoon();
+    saveDraft(false);
+
+    card.querySelector('.ds-section-remove').addEventListener('click', () => {
+      const idx = directSalesSections.findIndex(x => x.sectionId === sectionId);
+      if (idx < 0) return;
+      directSalesSections.slice(idx).forEach(x => $(x.sectionId)?.remove());
+      directSalesSections = directSalesSections.slice(0, idx);
+      calc();
+      draftSoon();
+    });
+
+    previous.forEach(item => {
+      const p = catalog.find(x => String(x.code) === String(item.code))
+        || catalog.find(x => String(x.name || '').trim().toLowerCase() === String(item.name || '').trim().toLowerCase());
+      const resolvedCode = p ? String(p.code) : item.code;
+      const price = p ? productPrice(p) : 0;
+      const unit = (p && p.unit) ? String(p.unit) : 'قطعة';
+      addLine({
+        code: resolvedCode,
+        name: (p && p.name) || item.name,
+        received: item.received,
+        returned: 0,
+        gifts: 0,
+        price,
+        unit
+      }, tableId);
+    });
+
+    card.querySelector('.ds-section-add').addEventListener('click', () => openProductPicker('sales', tableId));
+
+    // تأكيد السعر والوحدة من الكتالوج المحدّث (Products)
+    [...$(tableId).querySelectorAll('tbody tr')].forEach(tr => {
+      const code = tr.querySelector('.ds-product')?.value;
+      const name = tr.querySelector('.ds-product')?.selectedOptions?.[0]?.textContent?.trim() || '';
+      const p = catalog.find(x => String(x.code) === String(code))
+        || catalog.find(x => String(x.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (p) {
+        if (tr.querySelector('.ds-price')) tr.querySelector('.ds-price').value = productPrice(p);
+        if (tr.querySelector('.ds-unit')) tr.querySelector('.ds-unit').textContent = p.unit || 'قطعة';
+        // مزامنة قيمة select إن تغيّر الرمز بعد إعادة بناء الكتالوج
+        const sel = tr.querySelector('.ds-product');
+        if (sel && String(sel.value) !== String(p.code)) {
+          const opt = [...sel.options].find(o => o.value === String(p.code));
+          if (opt) sel.value = p.code;
+        }
+      }
+    });
+    calc();
+    draftSoon();
+    try { showToast('تم إنشاء القسم الجديد: السحب = مرتجع السابق، والأسعار من Products', false); } catch (e) {}
   }
     function addTastingLine(item={}) {
     const tr=document.createElement('tr');
@@ -529,7 +629,7 @@ function loadDsHtml5QrcodeLibrary(){if(typeof Html5Qrcode!=='undefined')return P
     }catch(e){ console.warn('resetDirectSalesForm', e); }
   }
   function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-  async function handleDirectSalesPage(){if(!$('directSalesForm'))return;const firstBoot=!$('directSalesForm').dataset.ready;if(firstBoot)$('directSalesForm').dataset.ready='1';let localCatalog=[];try{const r=await fetch('direct-sales-products.json');localCatalog=await r.json();}catch(e){localCatalog=[];}let db=null;try{db=await getDbData();}catch(e){console.warn('Direct sales cached Products lookup',e);}if(!db&&navigator.onLine){try{db=await apiGet('getInitialData',{v:APP_DB_VERSION});if(!db||db.status==='error')db=null;}catch(e){console.warn('Direct sales Products fallback request',e);}}const sheetProducts=Object.values(db?.products||{}).flat().filter(p=>p&&String(p.name||'').trim());const localByName=new Map(localCatalog.map(p=>[String(p.name||'').trim().toLowerCase(),p]));if(sheetProducts.length){const seen=new Set();catalog=sheetProducts.map(p=>{const name=String(p.name||'').trim(),key=name.toLowerCase(),local=localByName.get(key)||{},code=String(local.code||p.barcode||name);if(seen.has(key))return null;seen.add(key);const sheetPrice=dsPriceNumber(p.price ?? p.salePrice ?? p.sellingPrice ?? p.unitPrice ?? p.productPrice ?? p['السعر'] ?? p['سعر البيع'] ?? p['سعر المادة'] ?? p['السعر للمادة'] ?? local.price ?? local.salePrice);const merged={...p,...local,code:String(local.code||p.code||p.productCode||p.itemCode||p.barcode||p.barCode||p.ean||p.ean13||p.upc||p.sku||p['رمز المادة']||p['الباركود']||p['باركود المادة']||name),name,unit:String(local.unit||p.unit||p['الوحدة']||'قطعة'),price:Number.isFinite(sheetPrice)?sheetPrice:0,barcode:String(p.barcode||p.barCode||p.ean||p.ean13||p.upc||p.sku||p.code||p.productCode||p.itemCode||p['رمز المادة']||p['الباركود']||p['باركود المادة']||local.barcode||local.code||''),category:String(p.category||p.type||p['تصنيف المادة']||''),manufacturer:String(p.manufacturer||p.company||p['الشركة المصنعة']||''),weightGrams:Number(p.weightGrams||p.weight||0)};indexProductPrice(merged,merged.price);indexProductPrice(merged,p.price ?? p.salePrice ?? p.sellingPrice ?? p.unitPrice ?? p.productPrice ?? p['السعر'] ?? p['سعر البيع'] ?? p['سعر المادة'] ?? p['السعر للمادة'] ?? local.price ?? local.salePrice);return merged;}).filter(Boolean);}else{catalog=localCatalog;console.warn('Products sheet list unavailable; using bundled catalog fallback.');}/* أزل الصف الثابت القديم وأعد إنشاء الصف الأساسي عبر addLine حتى يرتبط بجلب السعر والحفظ والمسارات نفسها */$('dsSalesTable').querySelector('tbody').innerHTML='';try{const u=await apiGet('getDirectSalesEmployees');employees=Array.isArray(u)?u:(u?.employees||u?.users||u?.data||[]);employees=employees.map(e=>({id:String(e.id||''),name:String(e.displayName||e.fullName||e.employeeName||e.name||'').trim(),username:String(e.username||e.userName||'').trim()})).filter(e=>e.name);if(!employees.length){try{const dbEmps=(db&&db.employees)||[];employees=(Array.isArray(dbEmps)?dbEmps:[]).map(e=>({id:String(e.id||''),name:String(e.name||'').trim(),username:String(e.username||'').trim()})).filter(e=>e.name);}catch(_){}} if(employees.length)localStorage.setItem('hamwi_direct_sales_employees_cache',JSON.stringify(employees));}catch(e){try{employees=JSON.parse(localStorage.getItem('hamwi_direct_sales_employees_cache')||'[]');}catch(_){employees=[];}console.warn('Direct sales Employees cached fallback',e);}const sel=$('dsCoordinatorSelect');let preservedCoordinator='';try{preservedCoordinator=getCoordinatorValue();}catch(e){}try{const raw=localStorage.getItem(typeof draftKey==='function'?draftKey():'hamwi_direct_sales_draft_v3')||localStorage.getItem('hamwi_direct_sales_draft_v3')||localStorage.getItem('hamwi_direct_sales_draft_v2');if(raw){const dd=JSON.parse(raw);if(dd&&dd.coordinator)preservedCoordinator=String(dd.coordinator);} }catch(e){}if(sel){sel.innerHTML='<option value="">اختر الموظف من Employees…</option>'+employees.filter(x=>x.name).map(x=>`<option value="${escapeHtml(x.name)}">${escapeHtml(x.name)}</option>`).join('');}if(window.jQuery&&window.jQuery.fn&&window.jQuery.fn.select2){try{if(window.jQuery(sel).hasClass('select2-hidden-accessible'))window.jQuery(sel).select2('destroy');}catch(e){}window.jQuery(sel).select2({theme:'bootstrap-5',width:'100%',placeholder:'ابحث واختر المنسق…',allowClear:true,dir:'rtl'});}if(preservedCoordinator)setCoordinatorValue(preservedCoordinator);try{$('dsCoordinatorSelect')?.addEventListener('change',()=>{draftSoon();saveDraft(false);});if(window.jQuery){window.jQuery($('dsCoordinatorSelect')).on('change.select2',()=>{draftSoon();saveDraft(false);});}}catch(e){}$('dsFestivalPeopleBtn')?.addEventListener('click',showFestivalPeoplePicker);$('dsAddLine').addEventListener('click',()=>openProductPicker('sales'));$('dsAddReceiptDateCol')?.addEventListener('click',()=>addReceiptDateColumn());
+  async function handleDirectSalesPage(){if(!$('directSalesForm'))return;const firstBoot=!$('directSalesForm').dataset.ready;if(firstBoot)$('directSalesForm').dataset.ready='1';let localCatalog=[];try{const r=await fetch('direct-sales-products.json');localCatalog=await r.json();}catch(e){localCatalog=[];}let db=null;try{db=await getDbData();}catch(e){console.warn('Direct sales cached Products lookup',e);}if(navigator.onLine){try{const fresh=await apiGet('getInitialData',{forceRefresh:1,v:(typeof APP_DB_VERSION!=='undefined'?APP_DB_VERSION:'ds')});if(fresh&&fresh.status!=='error'&&(fresh.products||fresh.locations||fresh.employees)){db=fresh;try{window.appData=fresh;}catch(_){}}}catch(e){console.warn('Direct sales Products force-refresh',e);if(!db){try{db=await apiGet('getInitialData',{v:(typeof APP_DB_VERSION!=='undefined'?APP_DB_VERSION:'ds')});if(!db||db.status==='error')db=null;}catch(e2){console.warn('Direct sales Products fallback',e2);}}}}const sheetProducts=Object.values(db?.products||{}).flat().filter(p=>p&&String(p.name||'').trim());const localByName=new Map(localCatalog.map(p=>[String(p.name||'').trim().toLowerCase(),p]));if(sheetProducts.length){const seen=new Set();catalog=sheetProducts.map(p=>{const name=String(p.name||'').trim(),catRaw=String(p.category||p.type||p['تصنيف المادة']||'').trim(),key=name.toLowerCase()+'\t'+catRaw.toLowerCase(),local=localByName.get(name.toLowerCase())||{},code=String(local.code||p.barcode||name)+ (catRaw?('-'+catRaw.slice(0,8)):'');if(seen.has(key))return null;seen.add(key);const sheetPrice=dsPriceNumber(p.price ?? p.salePrice ?? p.sellingPrice ?? p.unitPrice ?? p.productPrice ?? p['السعر'] ?? p['سعر البيع'] ?? p['سعر المادة'] ?? p['السعر للمادة'] ?? local.price ?? local.salePrice);const merged={...p,...local,code:String(local.code||p.code||p.productCode||p.itemCode||p.barcode||p.barCode||p.ean||p.ean13||p.upc||p.sku||p['رمز المادة']||p['الباركود']||p['باركود المادة']||name),name,unit:String(local.unit||p.unit||p['الوحدة']||'قطعة'),price:Number.isFinite(sheetPrice)?sheetPrice:0,barcode:String(p.barcode||p.barCode||p.ean||p.ean13||p.upc||p.sku||p.code||p.productCode||p.itemCode||p['رمز المادة']||p['الباركود']||p['باركود المادة']||local.barcode||local.code||''),category:String(p.category||p.type||p['تصنيف المادة']||''),manufacturer:String(p.manufacturer||p.company||p['الشركة المصنعة']||''),weightGrams:Number(p.weightGrams||p.weight||0)};indexProductPrice(merged,merged.price);indexProductPrice(merged,p.price ?? p.salePrice ?? p.sellingPrice ?? p.unitPrice ?? p.productPrice ?? p['السعر'] ?? p['سعر البيع'] ?? p['سعر المادة'] ?? p['السعر للمادة'] ?? local.price ?? local.salePrice);return merged;}).filter(Boolean);}else{catalog=localCatalog;console.warn('Products sheet list unavailable; using bundled catalog fallback.');}/* أزل الصف الثابت القديم وأعد إنشاء الصف الأساسي عبر addLine حتى يرتبط بجلب السعر والحفظ والمسارات نفسها */$('dsSalesTable').querySelector('tbody').innerHTML='';try{const u=await apiGet('getDirectSalesEmployees');employees=Array.isArray(u)?u:(u?.employees||u?.users||u?.data||[]);employees=employees.map(e=>({id:String(e.id||''),name:String(e.displayName||e.fullName||e.employeeName||e.name||'').trim(),username:String(e.username||e.userName||'').trim()})).filter(e=>e.name);if(!employees.length){try{const dbEmps=(db&&db.employees)||[];employees=(Array.isArray(dbEmps)?dbEmps:[]).map(e=>({id:String(e.id||''),name:String(e.name||'').trim(),username:String(e.username||'').trim()})).filter(e=>e.name);}catch(_){}} if(employees.length)localStorage.setItem('hamwi_direct_sales_employees_cache',JSON.stringify(employees));}catch(e){try{employees=JSON.parse(localStorage.getItem('hamwi_direct_sales_employees_cache')||'[]');}catch(_){employees=[];}console.warn('Direct sales Employees cached fallback',e);}const sel=$('dsCoordinatorSelect');let preservedCoordinator='';try{preservedCoordinator=getCoordinatorValue();}catch(e){}try{const raw=localStorage.getItem(typeof draftKey==='function'?draftKey():'hamwi_direct_sales_draft_v3')||localStorage.getItem('hamwi_direct_sales_draft_v3')||localStorage.getItem('hamwi_direct_sales_draft_v2');if(raw){const dd=JSON.parse(raw);if(dd&&dd.coordinator)preservedCoordinator=String(dd.coordinator);} }catch(e){}if(sel){sel.innerHTML='<option value="">اختر الموظف من Employees…</option>'+employees.filter(x=>x.name).map(x=>`<option value="${escapeHtml(x.name)}">${escapeHtml(x.name)}</option>`).join('');}if(window.jQuery&&window.jQuery.fn&&window.jQuery.fn.select2){try{if(window.jQuery(sel).hasClass('select2-hidden-accessible'))window.jQuery(sel).select2('destroy');}catch(e){}window.jQuery(sel).select2({theme:'bootstrap-5',width:'100%',placeholder:'ابحث واختر المنسق…',allowClear:true,dir:'rtl'});}if(preservedCoordinator)setCoordinatorValue(preservedCoordinator);try{$('dsCoordinatorSelect')?.addEventListener('change',()=>{draftSoon();saveDraft(false);});if(window.jQuery){window.jQuery($('dsCoordinatorSelect')).on('change.select2',()=>{draftSoon();saveDraft(false);});}}catch(e){}$('dsFestivalPeopleBtn')?.addEventListener('click',showFestivalPeoplePicker);$('dsAddLine').addEventListener('click',()=>openProductPicker('sales'));$('dsAddReceiptDateCol')?.addEventListener('click',()=>addReceiptDateColumn());
     // تحديد كامل النص داخل حقول الأرقام عند التركيز
     document.querySelector('#view-direct-sales')?.addEventListener('focusin', (e)=>{
       const t=e.target;

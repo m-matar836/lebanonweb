@@ -193,7 +193,7 @@ async function handleAttendancePage() {
         b.disabled=true;
         try{
             const status=statusSelect.value;
-            const payload={username:user.username||user.name,status,attendanceStatement:document.getElementById('attendanceStatement').value.trim(),notes:document.getElementById('attendanceNotes').value.trim()};
+            const payload={username:user.username||user.name,status,attendanceStatement:document.getElementById('attendanceStatement').value.trim(),notes:document.getElementById('attendanceNotes').value.trim(),clientTimestamp:new Date().toISOString()};
             if(status===ATTENDANCE_SICK_LEAVE_STATUS){
                 const file=medicalFile.files && medicalFile.files[0];
                 if(!file) throw new Error('يجب إرفاق التقرير الطبي (PDF أو صورة) عند اختيار حالة اجازة مرضية');

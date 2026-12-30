@@ -33,13 +33,13 @@ async function handlePagePermissionsPage() {
     const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     const groups = [
         { title: 'التقارير والتحليلات', icon: 'fa-chart-line', routes: ['reports','direct-sales','history','dashboard','exec-report','report-center','notifications'] },
-        { title: 'العمليات اليومية', icon: 'fa-briefcase', routes: ['expenses','movement','attendance','salary','monthly-plan'] },
+        { title: 'العمليات اليومية', icon: 'fa-briefcase', routes: ['expenses','movement','attendance','salary','monthly-plan','orders'] },
         { title: 'الإعلانات والملاحظات', icon: 'fa-bullhorn', routes: ['ads','complaints','complaints-opinion','complaints-bean','complaints-site'] }
     ];
     const fallbackLabels = {
         reports:'إدخال التقارير', 'direct-sales':'تقرير البيع المباشر', history:'سجل التعديلات', dashboard:'التحليلات', 'exec-report':'التقارير التنفيذية',
         'report-center':'مركز التقارير التحليلية', notifications:'الإشعارات', expenses:'المصاريف', movement:'سحب / مرتجع مواد',
-        attendance:'الدوام', salary:'السلف المالية', 'monthly-plan':'الخطة الشهرية', ads:'الإعلانات',
+        attendance:'الدوام', salary:'السلف المالية', 'monthly-plan':'الخطة الشهرية', orders:'الطلبيات', ads:'الإعلانات',
         complaints:'الشكاوى والملاحظات', 'complaints-opinion':'تبديل رأي', 'complaints-bean':'ملاحظات البن', 'complaints-site':'ملاحظات السيتي'
     };
     let employees = [];

@@ -37,7 +37,7 @@ async function forceLogout(message) {
     navigateTo('login');
 }
 
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw538piFDa4morEE-1jiXQrnc3AmNiYl4Fdjq81oamMJEDQuaehtI0bkzpsCWezhg2X/exec";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyjYm5kOnGLEDPzuhoAeCx12QvGbzkmGPMJZ-4s_yyF3e4653tWJDQaBEV1dJZitGTr/exec";
 const CACHE_DURATION_MINUTES = 1440;
 // V70: مسودّات المستخدم مربوطة بهويته. لو بقيت بمفتاح واحد لصاحب الجلسة
 // السابقة استعاد مستخدمٌ آخر مسودّة غيره (أو النقطة الأخيرة التي اختارها).
@@ -1047,7 +1047,11 @@ async function syncPendingAttendance() {
     let syncedAny = false;
     for (const item of pending) {
         try {
-            const result = await apiPost('submitAttendance', item.payload);
+            const payload = Object.assign({}, item.payload || {});
+            if (!payload.clientTimestamp && !payload.timestamp && item.createdAt) {
+                payload.clientTimestamp = new Date(item.createdAt).toISOString();
+            }
+            const result = await apiPost('submitAttendance', payload);
             if (!result || result.status !== 'success') throw new Error(result?.message || 'فشل المزامنة');
             await removePendingAttendance(item.localId);
             syncedAny = true;
@@ -1288,6 +1292,7 @@ const SPA_ROUTES = {
     'complaints-bean': 'view-complaints-bean',
     'complaints-site': 'view-complaints-site',
     'monthly-plan': 'view-monthly-plan',
+    orders: 'view-orders',
     'exec-report': 'view-exec-report',
     ads: 'view-ads',
     'report-center': 'view-report-center',
@@ -1310,6 +1315,7 @@ const SPA_TITLES = {
     'complaints-bean': 'ملاحظات البن - لوحة التحكم',
     'complaints-site': 'ملاحظات السيتي - لوحة التحكم',
     'monthly-plan': 'الخطة الشهرية - لوحة التحكم',
+    orders: 'الطلبيات - لوحة التحكم',
     'exec-report': 'التقرير التشغيلي - HAMWI',
     ads: 'إدارة الإعلانات - HAMWI',
     'report-center': 'مركز التقارير التحليلية - HAMWI',
@@ -1350,10 +1356,10 @@ function isPromoterAccount(u) {
 
 function defaultClientPagesForUser(user) {
     const role = normalizedUserRole(user);
-    if (role === 'admin' || role === 'manager') return ['reports','expenses','history','movement','attendance','dashboard','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','exec-report','ads','report-center','users','page-permissions','notifications'];
-    if (role === 'auditor') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','notifications'];
+    if (role === 'admin' || role === 'manager') return ['reports','expenses','history','movement','attendance','dashboard','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','orders','exec-report','ads','report-center','users','page-permissions','notifications'];
+    if (role === 'auditor') return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','orders','notifications'];
     if (isPromoterAccount(user)) return ['attendance','salary','notifications'];
-    return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','notifications'];
+    return ['reports','expenses','history','movement','attendance','salary','complaints','complaints-opinion','complaints-bean','complaints-site','monthly-plan','orders','notifications'];
 }
 
 function hasExplicitPagePermissions(user) {
@@ -1631,7 +1637,7 @@ document.addEventListener('click', event => {
 
 // الشاشة الرئيسية المناسبة حسب الصفحات المسموحة فعلياً.
 function homeRouteForUser(user) {
-    const preferred = isPromoterAccount(user) ? ['attendance','salary','reports'] : ['reports','dashboard','attendance','salary','expenses','history','movement','monthly-plan','ads'];
+    const preferred = isPromoterAccount(user) ? ['attendance','salary','reports'] : ['reports','dashboard','attendance','salary','expenses','history','movement','monthly-plan','orders','ads'];
     return preferred.find(r => userCanAccessAppPage(user, r)) || (Array.isArray(user?.allowedPages) ? user.allowedPages.find(r => userCanAccessAppPage(user, r)) : null) || 'reports';
 }
 function navigateHome() {
@@ -2214,8 +2220,25 @@ async function refreshAppCache({ silent = false, refreshReports = true } = {}) {
         // Clear the service worker's API cache FIRST, and wait for it. Skipping
         // the wait is what let stale responses through — see clearServiceWorkerApiCache.
         await clearServiceWorkerApiCache();
+        // مسح كاشات التطبيق المحلية إجبارياً قبل الجلب — حتى لا تُعاد بيانات قديمة.
+        try {
+            memoryDbCache = null;
+            getDbInflight = null;
+            const keysToDrop = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (!k) continue;
+                if (/^appDB_|^dbCacheTimestamp_|^reportsCache|^attendanceCache|^salaryAdvances|^userProductPrices|hamwi_.*draft|hamwi_mp_|hamwi_direct_sales/.test(k)
+                    || k.includes('appDB_') || k.includes('dbCacheTimestamp_')
+                    || k.includes('attendanceCache') || k.includes('salaryAdvances')
+                    || k.includes('userProductPrices') || k.includes('reportsCache')) {
+                    keysToDrop.push(k);
+                }
+            }
+            keysToDrop.forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+        } catch (eClear) { console.warn('local cache wipe partial', eClear); }
         const currentUser=JSON.parse(localStorage.getItem('currentUser')||sessionStorage.getItem('currentUser')||'null');
-        const requests=[apiGet('getInitialData',{forceRefresh:1,v:APP_DB_VERSION})];
+        const requests=[apiGet('getInitialData',{forceRefresh:1,v:APP_DB_VERSION + '_' + Date.now()})];
         if(currentUser && refreshReports){
             const u=String(currentUser.id||''), r=String(currentUser.role||''), n=String(currentUser.name||'');
             requests.push(apiGet('getReports',{userId:u,role:r,userName:n,targetUserId:'all'}));

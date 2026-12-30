@@ -111,29 +111,108 @@ function showPwaInstallBanner() {
     });
 }
 
+
+/** زر تثبيت واحد من السايدبار */
+function updateSidebarInstallUi(state) {
+    const btn = document.getElementById('sidebarInstallPwaBtn');
+    const label = document.getElementById('sidebarInstallPwaLabel');
+    const help = document.getElementById('sidebarInstallPwaHelp');
+    if (!btn) return;
+    if (isPwaRunningInstalled()) {
+        document.body.classList.add('pwa-installed');
+        btn.classList.add('d-none');
+        if (help) help.classList.add('d-none');
+        return;
+    }
+    btn.classList.remove('d-none');
+    if (state === 'ready' && label) label.textContent = 'تثبيت التطبيق الآن';
+    else if (state === 'help' && label) label.textContent = 'طريقة التثبيت';
+    else if (label) label.textContent = 'تثبيت التطبيق على الجوال';
+}
+
+async function triggerPwaInstall() {
+    const help = document.getElementById('sidebarInstallPwaHelp');
+    if (isPwaRunningInstalled()) {
+        if (help) {
+            help.textContent = 'التطبيق مثبت بالفعل على هذا الجهاز.';
+            help.classList.remove('d-none');
+        }
+        updateSidebarInstallUi();
+        return;
+    }
+    if (deferredInstallPrompt) {
+        const promptEvent = deferredInstallPrompt;
+        try {
+            await promptEvent.prompt();
+            const choice = await promptEvent.userChoice;
+            if (choice && choice.outcome === 'accepted') {
+                deferredInstallPrompt = null;
+                document.body.classList.add('pwa-installed');
+                updateSidebarInstallUi();
+                if (help) help.classList.add('d-none');
+            }
+        } catch (err) {
+            console.warn('PWA install prompt could not be opened:', err);
+            if (help) {
+                help.textContent = getPwaManualInstallHelp();
+                help.classList.remove('d-none');
+            }
+            updateSidebarInstallUi('help');
+        }
+        return;
+    }
+    // لا يتوفر beforeinstallprompt (iOS أو شروط Chrome) → إرشاد يدوي تحت الزر
+    if (help) {
+        help.textContent = getPwaManualInstallHelp();
+        help.classList.remove('d-none');
+    }
+    updateSidebarInstallUi('help');
+}
+
+function bindSidebarInstallButtons() {
+    const el = document.getElementById('sidebarInstallPwaBtn');
+    if (el && el.dataset.pwaBound !== '1') {
+        el.dataset.pwaBound = '1';
+        el.addEventListener('click', (e) => {
+            e.preventDefault();
+            triggerPwaInstall();
+        });
+    }
+    updateSidebarInstallUi(deferredInstallPrompt ? 'ready' : null);
+}
+
 function initPwaInstall() {
     if (pwaInstallInitDone) return;
     pwaInstallInitDone = true;
 
-    // تسجيل الحدث أولاً؛ قد يصل قبل أو بعد ظهور بطاقة التذكير.
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
-        const button = document.querySelector('#installConfirmBtn');
-        if (button) button.textContent = 'تثبيت الآن';
+        updateSidebarInstallUi('ready');
+        const bannerBtn = document.querySelector('#installConfirmBtn');
+        if (bannerBtn) bannerBtn.textContent = 'تثبيت الآن';
     });
 
     window.addEventListener('appinstalled', () => {
         deferredInstallPrompt = null;
+        try { document.body.classList.add('pwa-installed'); } catch (e) {}
         const banner = document.getElementById('installBanner');
         if (banner) banner.remove();
+        updateSidebarInstallUi();
     });
 
-    if (isPwaRunningInstalled()) return;
+    bindSidebarInstallButtons();
+    window.setTimeout(bindSidebarInstallButtons, 800);
 
-    // لا نشترط beforeinstallprompt أو وجود navbar؛ بطاقة التذكير تظهر أيضاً بصفحة الدخول.
-    window.setTimeout(showPwaInstallBanner, 900);
+    // لا نعرض بطاقة عائمة مكررة — الزر الوحيد في السايدبار
+    // (يبقى showPwaInstallBanner متاحاً إن استُدعي يدوياً لاحقاً)
+    if (isPwaRunningInstalled()) {
+        document.body.classList.add('pwa-installed');
+        return;
+    }
 }
+
+try { window.triggerPwaInstall = triggerPwaInstall; } catch (e) {}
 
 // ===================================================================
 //                     SESSION LOG (دفتر الجلسات)

@@ -12,16 +12,34 @@
   "theme_color": "#4f46e5",
   "icons": [
     {
-      "src": "icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "maskable"
+      "purpose": "any"
     }
   ],
   "shortcuts": [
@@ -29,13 +47,23 @@
       "name": "إدخال تقرير جديد",
       "short_name": "تقرير جديد",
       "url": "./index.html#/reports",
-      "icons": [{ "src": "icons/icon.svg", "sizes": "any" }]
+      "icons": [
+        {
+          "src": "icons/icon.svg",
+          "sizes": "any"
+        }
+      ]
     },
     {
       "name": "المصاريف",
       "short_name": "المصاريف",
       "url": "./index.html#/expenses",
-      "icons": [{ "src": "icons/icon.svg", "sizes": "any" }]
+      "icons": [
+        {
+          "src": "icons/icon.svg",
+          "sizes": "any"
+        }
+      ]
     },
     {
       "name": "التحليلات",
