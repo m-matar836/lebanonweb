@@ -466,14 +466,43 @@ async function handleMaterialsMovementPage() {
     // -----------------------------------------------------------------
     if (employeeFilterWrap && employeeFilterSelect) {
         const options = await fetchTeamOptions(currentUser);
-        if (options.length) {
+        // المدير يرى في القائمة فقط الموظفين الذين منصبهم جرد (مسؤول جرد…)، وليس كل الفريق.
+        let inventoryIds = null;
+        try {
+            const dbEmp = (typeof getDbData === 'function') ? await getDbData() : (DB || null);
+            const list = (dbEmp && Array.isArray(dbEmp.employees)) ? dbEmp.employees : [];
+            inventoryIds = new Set();
+            list.forEach((e) => {
+                const pos = String(e.role || e.jobPosition || '').trim();
+                if (/جرد/.test(pos)) {
+                    if (e.id) inventoryIds.add(String(e.id));
+                    if (e.name) inventoryIds.add(String(e.name).trim().toLowerCase());
+                }
+            });
+        } catch (eInv) {
+            inventoryIds = null;
+        }
+        const filteredOptions = (inventoryIds && inventoryIds.size)
+            ? options.filter((o) => inventoryIds.has(String(o.id)) || inventoryIds.has(String(o.name || '').trim().toLowerCase()))
+            : options.filter(() => false);
+        if (filteredOptions.length) {
             employeeFilterSelect.innerHTML = `<option value="${currentUser.id}">أنا (${currentUser.name || ''})</option>` +
-                options.map(o => `<option value="${o.id}">${o.name}</option>`).join('');
+                filteredOptions.map(o => `<option value="${o.id}">${o.name}</option>`).join('');
             employeeFilterWrap.classList.remove('d-none');
             employeeFilterSelect.addEventListener('change', async () => {
                 viewingTargetId = employeeFilterSelect.value || String(currentUser.id || '');
                 const selectedOption = employeeFilterSelect.options[employeeFilterSelect.selectedIndex];
                 viewingTargetName = isViewingSelf() ? currentUser.name : (selectedOption ? selectedOption.textContent : '');
+                updateMovementScopeUI();
+                await refreshMovementsAndSummary(viewingTargetId);
+            });
+        } else if (options.length) {
+            // لا أحد من الفريق بوظيفة جرد: أبقي «أنا» فقط إن كان المدير نفسه يتابع جرده.
+            employeeFilterSelect.innerHTML = `<option value="${currentUser.id}">أنا (${currentUser.name || ''})</option>`;
+            employeeFilterWrap.classList.remove('d-none');
+            employeeFilterSelect.addEventListener('change', async () => {
+                viewingTargetId = employeeFilterSelect.value || String(currentUser.id || '');
+                viewingTargetName = currentUser.name;
                 updateMovementScopeUI();
                 await refreshMovementsAndSummary(viewingTargetId);
             });

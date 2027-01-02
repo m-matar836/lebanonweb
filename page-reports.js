@@ -2068,7 +2068,37 @@ methodSelect?.addEventListener('change', () => { isFormDirty = true; saveFormSta
     
     $('#governorate').on('change', () => { const s = $('#governorate').val(); populateSelect(regionSelect, [...new Set(DB.locations.filter(l => l.gov === s).map(l => l.region))]); populateSelect(marketSelect, []); });
     $('#region').on('change', () => { const s = $('#region').val(); populateSelect(marketSelect, [...new Set(DB.locations.filter(l => l.region === s).map(l => l.market))]); });
-    $('#inventoryDependency').on('change', function() { const s = $(this).val(); let n = ''; if (s) { const m = DB.employees.find(e => e.name === s); if (m && m.mgr) n = m.mgr; } supervisorInput.value = n; });
+    // المشرف = أول مدير في سلسلة mgr منصبه «مشرف» (وليس المدير المباشر دائماً).
+    const findSupervisorUpChain = (employeeName) => {
+        if (!employeeName || !DB || !Array.isArray(DB.employees)) return '';
+        const byName = new Map();
+        DB.employees.forEach((e) => {
+            const n = String(e && e.name || '').trim();
+            if (n) byName.set(n.toLowerCase(), e);
+        });
+        let cursor = byName.get(String(employeeName).trim().toLowerCase());
+        if (!cursor) return '';
+        const seen = new Set();
+        // نبدأ من المدير المباشر ثم نصعد في التسلسل
+        let mgrName = String(cursor.mgr || '').trim();
+        let hops = 0;
+        while (mgrName && hops < 25) {
+            const key = mgrName.toLowerCase();
+            if (seen.has(key)) break;
+            seen.add(key);
+            const mgrEmp = byName.get(key);
+            if (!mgrEmp) break;
+            const position = String(mgrEmp.role || mgrEmp.jobPosition || '').trim();
+            if (/مشرف/.test(position)) return String(mgrEmp.name || '').trim();
+            mgrName = String(mgrEmp.mgr || '').trim();
+            hops += 1;
+        }
+        return '';
+    };
+    $('#inventoryDependency').on('change', function() {
+        const s = $(this).val();
+        supervisorInput.value = s ? findSupervisorUpChain(s) : '';
+    });
     $('#campaign').on('change', function() { salesTableBody.innerHTML = ''; expensesTableBody.innerHTML = ''; if (competitorSalesTableBody) competitorSalesTableBody.innerHTML = ''; updateCompetitorSalesVisibility(); updateSaleTotals(); const bi = document.getElementById('barcodeInput'); if (bi) bi.value = ''; const bs = document.getElementById('barcodeStatus'); if (bs) bs.textContent = ''; focusBarcodeInput(); });
     
     // const updatePhoneNumberRequirement = () => {

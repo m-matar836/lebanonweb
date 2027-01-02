@@ -2518,7 +2518,7 @@
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', async () => {
                 try {
-                    const reg = await navigator.serviceWorker.register('./service-worker.js?v=174pwa2', { updateViaCache: 'none' });
+                    const reg = await navigator.serviceWorker.register('./service-worker.js?v=174supinv', { updateViaCache: 'none' });
                     let updateReloadStarted = false;
                     const reloadForUpdate = () => {
                         if (updateReloadStarted) return;
@@ -2538,7 +2538,7 @@
                             });
                             if (!response.ok) return;
                             const manifest = await response.json();
-                            if (manifest && manifest.build && manifest.build !== 'v174-pwa-one-btn') reloadForUpdate();
+                            if (manifest && manifest.build && manifest.build !== 'v174-sup-inv') reloadForUpdate();
                         } catch (e) { /* لا نوقف التطبيق عند فشل فحص التحديث */ }
                     };
                     checkForSiteUpdate();
